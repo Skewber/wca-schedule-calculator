@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WCA Schedule Planner</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23234e8c'/%3E%3Cg fill='%23fff'%3E%3Crect x='6' y='6' width='9' height='9' rx='1.5'/%3E%3Crect x='17' y='6' width='9' height='9' rx='1.5'/%3E%3Crect x='6' y='17' width='9' height='9' rx='1.5'/%3E%3Crect x='17' y='17' width='9' height='9' rx='1.5' fill='%23f5a623'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <div class="file"><strong>WCA Schedule Planner</strong><span id="file-state"></span></div>
+  <div class="actions">
+    <button id="new" title="Start an empty competition">New</button>
+    <button id="open" title="Open a saved competition (Ctrl+O)">Open…</button>
+    <button id="save" title="Save the competition to a file (Ctrl+S)">Save</button>
+    <button id="save-as" hidden title="Save under another name">Save as…</button>
+    <span class="gap"></span>
+    <button id="undo" title="Undo">Undo</button>
+    <button id="redo" title="Redo">Redo</button>
+    <span class="gap"></span>
+    <button id="export" class="primary">Export schedule…</button>
+  </div>
+</header>
+
+<main id="app">
+  <section class="panel" id="general"></section>
+  <section class="issues" id="issues" aria-live="polite"></section>
+  <div id="days"></div>
+  <button id="add-day" class="wide">+ Add day</button>
+  <section id="settings"></section>
+</main>
+
+<dialog id="export-dialog">
+  <form method="dialog">
+    <h2>Export schedule</h2>
+    <div id="export-warning" class="warning" hidden></div>
+    <fieldset id="export-formats"><legend>Format</legend></fieldset>
+    <label class="check"><input type="checkbox" id="export-details"> Include planning details (duration, groups, stages, timers)</label>
+    <div class="buttons">
+      <button type="button" id="print">Print…</button>
+      <span class="gap"></span>
+      <button type="button" id="export-cancel">Cancel</button>
+      <button value="ok" class="primary" id="export-ok">Export</button>
+    </div>
+  </form>
+</dialog>
+
+<input type="file" id="file-input" accept=".json,application/json" hidden>
+<div id="toast" role="status"></div>
+<div id="print-area"></div>
+
+<script src="engine.js"></script>
+<script src="exporters.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
