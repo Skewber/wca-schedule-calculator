@@ -12,6 +12,6 @@ const html = read('index.html')
     return `<script>\n${js}</script>`;
   });
 
-const out = path.join(__dirname, 'WCA Schedule Planner.html');
-fs.writeFileSync(out, html);
-console.log(`${out} (${Math.round(html.length / 1024)} kB)`);
+// index.html is the same file again, under the name that GitHub Pages looks for.
+for (const name of ['WCA Schedule Planner.html', 'index.html']) fs.writeFileSync(path.join(__dirname, name), html);
+console.log(`Built (${Math.round(html.length / 1024)} kB)`);

@@ -13,7 +13,7 @@ const table = (comp, details = false) => X.buildTable(comp, E.compute(comp), det
 test('csv has one line per entry and quotes special characters', () => {
   const comp = load();
   comp.startDate = '2022-02-26';
-  comp.days[0].rows.push(Object.assign(E.newRow(E.CUSTOM), { title: 'Photo, "all" cubers', duration: 10 }));
+  comp.days[0].rooms[0].rows.push(Object.assign(E.newRow(E.CUSTOM), { title: 'Photo, "all" cubers', duration: 10 }));
   const lines = X.FORMATS.csv.write(table(comp)).trim().split('\r\n');
   assert.equal(lines.length, 1 + 13 + 17);
   // trim() also removes the byte order mark
@@ -54,8 +54,22 @@ test('spreadsheet files are zip files with the required entries', () => {
 
 test('unknown times are exported as question marks', () => {
   const comp = load();
-  comp.days[0].rows[2].competitors = null;
+  comp.days[0].rooms[0].rows[2].competitors = null;
   const csv = X.FORMATS.csv.write(table(comp)).split('\r\n');
   assert.ok(csv[3].includes(',11:20,?,Square-1'));
   assert.ok(csv[4].includes(',?,?,Megaminx'));
+});
+
+test('with several rooms there is a room column and one common order by start time', () => {
+  const comp = load();
+  comp.rooms.push({ name: 'Blind & co', timers: 8, stages: 1 });
+  for (const d of comp.days) d.rooms.push({ start: '11:00', rows: [] });
+  comp.days[0].rooms[1].rows.push(Object.assign(E.newRow('5x5 BLD'), { cumulative: 60, competitors: 8 }));
+  const lines = X.FORMATS.csv.write(table(comp)).trim().split('\r\n');
+  assert.ok(lines[0].startsWith('Day,Date,Start,End,Room,Event / activity,Round'));
+  const day1 = lines.filter((l) => l.startsWith('1,'));
+  assert.ok(day1.some((l) => l.includes(',11:00,12:25,Blind & co,5x5 BLD,Round 1')), day1.join('\n'));
+  const starts = day1.map((l) => l.split(',')[2]);
+  assert.deepEqual(starts, [...starts].sort());
+  for (const f of Object.values(X.FORMATS)) assert.ok(f.write(table(comp, true)).length);
 });

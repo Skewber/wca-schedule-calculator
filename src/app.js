@@ -1,7 +1,7 @@
 /* The user interface. All calculations are in engine.js, all file formats in exporters.js. */
 (function () {
   'use strict';
-  const E = globalThis.Engine, X = globalThis.Exporters;
+  const E = globalThis.Engine, X = globalThis.Exporters, ICONS = globalThis.EventIcons;
   const $ = (id) => document.getElementById(id);
   const DRAFT_KEY = 'wca-schedule-planner-draft';
 
@@ -71,6 +71,7 @@
     limit: { parse: E.parseLimit, show: E.formatLimit, error: 'must be a time such as 2:30 or 2.5 (minutes)' },
     factor: { parse: (t) => { const n = number(t); return n >= 0 && n < 1e4 ? n : NaN; }, show: (n) => trim(n, 4), error: 'must be a number' },
     percent: { parse: (t) => { const n = number(t.replace(/\s*%$/, '')); return n >= 0 && n <= 1000 ? n / 100 : NaN; }, show: (n) => trim(n * 100), error: 'must be a percentage' },
+    clock: { parse: (t) => (E.parseClock(t) === null ? NaN : t.padStart(5, '0')), show: (t) => t, error: 'must be a time of day such as 13:30' },
     text: { parse: (t) => t, show: (t) => t },
   };
 
@@ -81,7 +82,7 @@
   function input(target, field, kind, { key, label, placeholder = '', fallback = null, title = '' } = {}) {
     const k = KINDS[kind];
     const el = h('input', { type: 'text', title, autocomplete: 'off', 'aria-label': label, data: { key } });
-    if (kind !== 'text' && kind !== 'limit') el.inputMode = 'decimal';
+    if (!['text', 'limit', 'clock'].includes(kind)) el.inputMode = 'decimal';
     const show = () => { el.value = target[field] === null ? '' : k.show(target[field]); };
     show();
     el.addEventListener('input', () => {
@@ -140,15 +141,41 @@
     $('general').replaceChildren(
       field('Competition name', input(comp, 'name', 'text', { key: 'name', label: 'Competition name' }), { required: true }),
       field('First day', date, { title: 'Optional. Used to show the date of each day.' }),
-      field('Prepared timers', input(comp, 'timers', 'count', { key: 'timers', label: 'Prepared timers' }),
-        { required: true, title: 'How many timer stations are set up. If the efficiently used timers of your rounds are nearly always equal to this number, more timers would speed things up.' }),
-      field('Stages', input(comp, 'stages', 'count', { key: 'stages', label: 'Stages' }),
-        { required: true, title: 'Number of stages / scrambling tables. Usually 1; more stages need more time between groups.' }),
       field('Fixed seating', select(fixed, 'v', [['no', 'No'], ['yes', 'Yes']], { key: 'fixedSeating', label: 'Fixed seating', onchange: () => { comp.fixedSeating = fixed.v === 'yes'; snapshot(); refresh(); } }),
         { title: 'Everybody keeps the same station for the whole group. Faster, but needs one judge per competitor.' }),
       field('Extra min. per round', input(comp, 'extraTime', 'signed', { key: 'extraTime', label: 'Extra minutes per round', placeholder: '0', fallback: 0 }),
         { title: 'Added to every round of every event. May be negative.' }),
+      h('div', { class: 'rooms' }, ...comp.rooms.map(renderRoom),
+        h('button', { id: 'add-room', title: 'For events that take place at the same time in another room', onclick: addRoom }, '+ Add room')),
     );
+  }
+
+  const several = () => comp.rooms.length > 1;
+
+  function renderRoom(room, i) {
+    const opt = (f, label) => input(room, f, 'count', { key: `rooms.${i}.${f}`, label: several() ? `${label} in room ${i + 1}` : label });
+    return h('div', { class: 'room' },
+      several() ? field('Room', input(room, 'name', 'text', { key: `rooms.${i}.name`, label: `Name of room ${i + 1}`, placeholder: `Room ${i + 1}` })) : null,
+      field('Prepared timers', opt('timers', 'Prepared timers'),
+        { required: true, title: 'How many timer stations are set up. If the efficiently used timers of your rounds are nearly always equal to this number, more timers would speed things up.' }),
+      field('Stages', opt('stages', 'Stages'),
+        { required: true, title: 'Number of stages / scrambling tables. Usually 1; more stages need more time between groups.' }),
+      several() ? h('button', { class: 'icon', title: 'Remove this room and everything planned in it', 'aria-label': `Remove room ${i + 1}`, onclick: () => removeRoom(i) }, '✕') : null);
+  }
+
+  function addRoom() {
+    comp.rooms.push({ name: several() ? '' : 'Side room', timers: null, stages: 1 });
+    for (const day of comp.days) day.rooms.push({ start: day.rooms[0].start, rows: [] });
+    structure();
+    byKey(`rooms.${comp.rooms.length - 1}.timers`).focus();
+  }
+
+  function removeRoom(i) {
+    const name = E.roomName(comp, i);
+    comp.rooms.splice(i, 1);
+    for (const day of comp.days) day.rooms.splice(i, 1);
+    structure();
+    toast(`${name} removed with everything planned in it. Use Undo to bring it back.`);
   }
 
   const HEADINGS = [['', ''], ['Time', ''], ['Event / activity', ''], ['Round', ''],
@@ -165,41 +192,80 @@
   }
 
   function renderDay(day, di) {
-    const start = h('input', { type: 'time', value: day.start, required: true, data: { key: `${di}.start` }, onchange: () => { day.start = start.value; snapshot(); refresh(); } });
-    bindings.push((marks) => start.classList.toggle('error', marks.has(`${di}.start`)));
+    const planned = () => day.rooms.some((plan) => plan.rows.length);
+    const title = h('h2');
+    bindings.push(() => { title.textContent = X.dayTitle(comp.startDate, di); });
+    return h('section', { class: 'day' },
+      h('div', { class: 'day-head' }, title,
+        several() ? null : startField(day.rooms[0], di, 0),
+        output(() => (planned() ? `Ends at ${clock(result.days[di].end)}` : ''), 'muted'),
+        h('span', { class: 'gap' }),
+        comp.days.length > 1 ? h('button', { class: 'icon', onclick: () => { comp.days.splice(di, 1); structure(); toast(`Day ${di + 1} removed. Use Undo to bring it back.`); } }, 'Remove day') : null),
+      several() ? renderOverview(di) : null,
+      ...day.rooms.map((plan, pi) => renderPlan(plan, di, pi)));
+  }
 
-    const add = itemOptions(h('select', { 'aria-label': `Add to day ${di + 1}`, data: { key: `${di}.add` } }, h('option', { value: '' }, '+ Add event or activity…')));
+  function startField(plan, di, pi) {
+    const key = `${di}.${pi}.start`;
+    const start = h('input', { type: 'time', value: plan.start, data: { key }, onchange: () => { plan.start = start.value; snapshot(); refresh(); } });
+    bindings.push((marks) => start.classList.toggle('error', marks.has(key)));
+    return h('label', {}, 'Starts at', start);
+  }
+
+  /** What happens in one room on one day */
+  function renderPlan(plan, di, pi) {
+    const label = `Add to day ${di + 1}` + (several() ? `, ${E.roomName(comp, pi)}` : '');
+    const add = itemOptions(h('select', { 'aria-label': label, data: { key: `${di}.${pi}.add` } }, h('option', { value: '' }, '+ Add event or activity…')));
     add.addEventListener('change', () => {
       const row = withId(E.newRow(add.value));
-      day.rows.push(row);
+      plan.rows.push(row);
       structure();
       const first = document.querySelector(`[data-row="${row.id}"] input`);
       if (first) first.focus();
     });
 
-    const el = h('section', { class: 'day' },
-      h('div', { class: 'day-head' },
-        (() => { const t = h('h2'); bindings.push(() => { t.textContent = X.dayTitle(comp.startDate, di); }); return t; })(),
-        h('label', {}, 'Starts at', start),
-        output(() => (day.rows.length ? `Ends at ${clock(result.days[di].end)}` : ''), 'muted'),
-        h('span', { class: 'gap' }),
-        comp.days.length > 1 ? h('button', { class: 'icon', onclick: () => { comp.days.splice(di, 1); structure(); toast(`Day ${di + 1} removed. Use Undo to bring it back.`); } }, 'Remove day') : null),
-      day.rows.length ? h('div', { class: 'cols table-head' }, ...HEADINGS.map(([t, title], i) => h('span', { title, class: i === 8 || i === 9 ? 'num' : '' }, t)))
-        : h('div', { class: 'empty' }, 'Nothing planned yet. Add the first event or activity below; every further round of an event is added the same way.'),
-      ...day.rows.map((row, ri) => renderRow(row, di, ri)),
+    const el = h('div', { class: 'plan' },
+      several() ? h('div', { class: 'day-head room-head' }, output(() => E.roomName(comp, pi), 'room-name'), startField(plan, di, pi),
+        output(() => (plan.rows.length ? `Ends at ${clock(result.days[di].rooms[pi].end)}` : ''), 'muted')) : null,
+      plan.rows.length ? h('div', { class: 'cols table-head' }, ...HEADINGS.map(([t, title], i) => h('span', { title, class: i === 8 || i === 9 ? 'num' : '' }, t)))
+        : h('div', { class: 'empty' }, several() ? 'Nothing planned in this room on this day.' : 'Nothing planned yet. Add the first event or activity below; every further round of an event is added the same way.'),
+      ...plan.rows.map((row, ri) => renderRow(row, di, pi, ri)),
       h('div', { class: 'add' }, add));
 
     el.addEventListener('dragover', (e) => { if (dragged && !e.target.closest('.row')) { e.preventDefault(); markDrop(el, 'drop-here'); } });
-    el.addEventListener('drop', (e) => { if (dragged && !e.target.closest('.row')) { e.preventDefault(); moveRow(dragged, di, day.rows.length); } });
+    el.addEventListener('drop', (e) => { if (dragged && !e.target.closest('.row')) { e.preventDefault(); moveRow(dragged, plan, plan.rows.length); } });
+    return el;
+  }
+
+  /** The rooms of a day above each other on a common time axis, to see what overlaps */
+  function renderOverview(di) {
+    const el = h('div', { class: 'overview' });
+    bindings.push(() => {
+      const lanes = result.days[di].rooms.map((r) => r.rows.filter((x) => x.start !== null && x.end !== null));
+      const all = lanes.flat();
+      el.hidden = !all.length;
+      if (!all.length) return;
+      const from = Math.floor(Math.min(...all.map((x) => x.start)) / 60), to = Math.ceil(Math.max(...all.map((x) => x.end)) / 60);
+      const percent = (minutes) => `${minutes / 60 / Math.max(1, to - from) * 100}%`;
+      const step = Math.ceil((to - from) / 14), hours = [];
+      for (let hour = from; hour < to; hour += step) hours.push(h('span', { style: `left: ${percent((hour - from) * 60)}` }, E.formatClock(hour * 60)));
+      el.replaceChildren(
+        ...lanes.flatMap((rows, i) => [h('span', { class: 'lane-name' }, E.roomName(comp, i)), h('div', { class: 'lane' }, ...rows.map((x) => {
+          const text = [x.name, x.round].filter(Boolean).join(' ');
+          return h('div', { class: 'block' + (x.isEvent ? '' : ' activity'), title: `${E.formatClock(x.start)} – ${E.formatClock(x.end)}  ${text}`,
+            style: `left: ${percent(x.start - from * 60)}; width: ${percent(x.end - x.start)}` }, text);
+        }))]),
+        h('span'), h('div', { class: 'hours' }, ...hours));
+    });
     return el;
   }
 
   const clock = (m) => E.formatClock(m) + (m >= 1440 ? ' (+1 day)' : '');
 
-  function renderRow(row, di, ri) {
+  function renderRow(row, di, pi, ri) {
     const event = E.EVENTS[row.item];
     const key = (f) => `${row.id}.${f}`;
-    const out = () => result.days[di].rows[ri];
+    const out = () => result.days[di].rooms[pi].rows[ri];
     const def = (f, show = trim) => () => { const v = out().defaults[f]; return v === null || v === undefined ? '' : show(v); };
     const na = () => h('span', { class: 'na' }, '–');
 
@@ -207,7 +273,7 @@
     item.value = row.item;
     item.addEventListener('change', () => {
       // Limits and cutoffs belong to the event, the number of people can be kept.
-      Object.assign(row, E.newRow(item.value), { competitors: event && E.EVENTS[item.value] ? row.competitors : null });
+      Object.assign(row, E.newRow(item.value), { earliest: row.earliest, competitors: event && E.EVENTS[item.value] ? row.competitors : null });
       structure();
     });
     bindings.push((marks) => item.classList.toggle('error', marks.get(key('item')) === 'error'));
@@ -233,18 +299,19 @@
       cells.push(output(() => trim(out().groups), 'out num'));
     }
 
-    const day = comp.days[di];
-    const first = di === 0 && ri === 0, last = di === comp.days.length - 1 && ri === day.rows.length - 1;
-    const detailsButton = event ? h('button', { class: 'icon', title: 'Details and fine tuning', 'aria-label': 'Details', 'aria-expanded': openDetails.has(row.id), data: { key: key('details') }, onclick: () => toggleDetails(row.id) }, openDetails.has(row.id) ? '▴' : '▾') : null;
+    // At the top or bottom of a list, the arrows go on to the next room or day.
+    const plans = allPlans(), plan = comp.days[di].rooms[pi], at = plans.indexOf(plan);
+    const first = at === 0 && ri === 0, last = at === plans.length - 1 && ri === plan.rows.length - 1;
+    const detailsButton = h('button', { class: 'icon', title: 'Details and fine tuning', 'aria-label': 'Details', 'aria-expanded': openDetails.has(row.id), data: { key: key('details') }, onclick: () => toggleDetails(row.id) }, openDetails.has(row.id) ? '▴' : '▾');
     const buttons = h('span', { class: 'row-buttons' }, detailsButton,
-      h('button', { class: 'icon', title: 'Move up', 'aria-label': 'Move up', disabled: first, data: { key: key('up') }, onclick: () => (ri ? moveRow(row, di, ri - 1) : moveRow(row, di - 1, comp.days[di - 1].rows.length)) }, '↑'),
-      h('button', { class: 'icon', title: 'Move down', 'aria-label': 'Move down', disabled: last, data: { key: key('down') }, onclick: () => (ri < day.rows.length - 1 ? moveRow(row, di, ri + 2) : moveRow(row, di + 1, 0)) }, '↓'),
-      h('button', { class: 'icon', title: 'Remove', 'aria-label': 'Remove', onclick: () => { day.rows.splice(ri, 1); structure(); toast(`${row.item} removed. Use Undo to bring it back.`); } }, '✕'));
+      h('button', { class: 'icon', title: 'Move up', 'aria-label': 'Move up', disabled: first, data: { key: key('up') }, onclick: () => (ri ? moveRow(row, plan, ri - 1) : moveRow(row, plans[at - 1], plans[at - 1].rows.length)) }, '↑'),
+      h('button', { class: 'icon', title: 'Move down', 'aria-label': 'Move down', disabled: last, data: { key: key('down') }, onclick: () => (ri < plan.rows.length - 1 ? moveRow(row, plan, ri + 2) : moveRow(row, plans[at + 1], 0)) }, '↓'),
+      h('button', { class: 'icon', title: 'Remove', 'aria-label': 'Remove', onclick: () => { plan.rows.splice(ri, 1); structure(); toast(`${row.item} removed. Use Undo to bring it back.`); } }, '✕'));
 
     const grip = h('span', { class: 'grip', draggable: true, title: 'Drag to reorder' }, '⠿');
     const el = h('div', { class: 'row' + (event ? '' : ' activity'), data: { row: row.id } },
       h('div', { class: 'cols' }, grip, output(() => `${E.formatClock(out().start)} – ${E.formatClock(out().end)}`, 'time'), item, ...cells, buttons),
-      event && openDetails.has(row.id) ? renderDetails(row, event, key, out, def) : null);
+      openDetails.has(row.id) ? renderDetails(row, event, key, out, def) : null);
 
     grip.addEventListener('dragstart', (e) => {
       dragged = row;
@@ -255,7 +322,7 @@
     grip.addEventListener('dragend', () => { dragged = null; markDrop(null); });
     const below = (e) => { const r = el.getBoundingClientRect(); return e.clientY > r.top + r.height / 2; };
     el.addEventListener('dragover', (e) => { if (dragged) { e.preventDefault(); markDrop(el, below(e) ? 'drop-after' : 'drop-before'); } });
-    el.addEventListener('drop', (e) => { if (dragged) { e.preventDefault(); moveRow(dragged, di, ri + (below(e) ? 1 : 0)); } });
+    el.addEventListener('drop', (e) => { if (dragged) { e.preventDefault(); moveRow(dragged, plan, ri + (below(e) ? 1 : 0)); } });
     return el;
   }
 
@@ -283,11 +350,14 @@
       bindings.push(() => { const v = get(out()); o.textContent = v === null || v === undefined || v === '' ? '–' : typeof v === 'number' ? trim(v) : v; });
       return h('div', { class: 'calc', title }, h('span', {}, label), o);
     };
+    const earliest = opt('earliest', 'clock', 'Not before (time of day)', 'The earliest start, e.g. 13:30. If everything before it ends sooner, the room stays empty until then.');
+    if (!event) return h('div', { class: 'details' }, earliest);
     const normal = event.kind === 'normal', seated = event.kind !== 'attempt';
     const makes = normal ? opt('makesCutoff', 'whole0', 'Make cutoff / cumulative', 'How many are expected to do all attempts. Suggested: 80% with a cutoff, 90% with a cumulative limit.') : null;
     if (makes) bindings.push(() => { makes.hidden = !out().limited; });
     return h('div', { class: 'details' },
       h('h3', {}, 'Fine tuning (empty = automatic value)'),
+      earliest,
       opt('extra', 'signed', 'Extra minutes', 'Added to the calculated time, may be negative. For example when you expect a lack of scramblers.'),
       seated ? field('Format', select(row, 'format', [['', () => `Automatic (${event.format})`], ...E.FORMATS.map((f) => [f, f])], { key: key('format'), label: 'Format' })) : calc('Format', (o) => o.format),
       makes,
@@ -354,12 +424,13 @@
     dropMark = el;
     if (el) el.classList.add(cls);
   }
-  /** Put the row in front of what is now at position `ri` of day `di` */
-  function moveRow(row, di, ri) {
-    const from = comp.days.findIndex((d) => d.rows.includes(row));
-    const at = comp.days[from].rows.indexOf(row);
-    comp.days[from].rows.splice(at, 1);
-    comp.days[di].rows.splice(from === di && at < ri ? ri - 1 : ri, 0, row);
+  const allPlans = () => comp.days.flatMap((d) => d.rooms);
+  /** Put the row in front of what is now at position `ri` of `plan` (one room on one day) */
+  function moveRow(row, plan, ri) {
+    const from = allPlans().find((p) => p.rows.includes(row));
+    const at = from.rows.indexOf(row);
+    from.rows.splice(at, 1);
+    plan.rows.splice(from === plan && at < ri ? ri - 1 : ri, 0, row);
     dragged = null;
     structure();
   }
@@ -376,7 +447,7 @@
 
   function render() {
     const focused = document.activeElement && document.activeElement.dataset.key;
-    for (const day of comp.days) for (const row of day.rows) if (!row.id) withId(row);
+    for (const plan of allPlans()) for (const row of plan.rows) if (!row.id) withId(row);
     bindings = [];
     unreadable.clear();
     result = E.compute(comp);
@@ -391,9 +462,10 @@
   const byKey = (key) => document.querySelector(`[data-key="${CSS.escape(key)}"]`);
 
   function issueKey(issue) {
-    if (issue.row !== null) return `${comp.days[issue.day].rows[issue.row].id}.${issue.field}`;
-    if (issue.day !== null) return `${issue.day}.${issue.field || 'add'}`;
-    return issue.field;
+    const { day, room, row, field } = issue;
+    if (row !== null) return `${comp.days[day].rooms[room].rows[row].id}.${field}`;
+    if (day !== null) return `${day}.${room || 0}.${field || 'add'}`;
+    return room !== null ? `rooms.${room}.${field}` : field;
   }
 
   /** Recalculate and update everything in place, without touching the focus */
@@ -406,6 +478,7 @@
     }
     for (const update of bindings) update(marks);
     renderIssues();
+    renderEvents();
     const dirty = isDirty();
     $('file-state').textContent = (fileName || 'New competition') + (dirty ? ' – unsaved changes' : '');
     document.title = (dirty ? '• ' : '') + (comp.name.trim() || 'New competition') + ' – WCA Schedule Planner';
@@ -426,6 +499,20 @@
     return list.sort((a, b) => (a.level === 'error' ? 0 : 1) - (b.level === 'error' ? 0 : 1));
   }
 
+  /** The icons of all events in the schedule, in the header */
+  function renderEvents() {
+    const used = new Set(allPlans().flatMap((p) => p.rows.flatMap((r) => (E.EVENTS[r.item] ? E.EVENTS[r.item].ids : []))));
+    const ids = [...used].join();
+    if ($('events').dataset.ids === ids) return;
+    $('events').dataset.ids = ids;
+    $('events').hidden = !used.size;
+    $('events').replaceChildren(...ICONS.filter(([id]) => used.has(id)).map(([, name, shapes]) => {
+      const icon = h('span', { class: 'event', title: name, role: 'img', 'aria-label': name });
+      icon.innerHTML = `<svg viewBox="0 0 500 500" aria-hidden="true">${shapes}</svg>`; // constant, from icons.js
+      return icon;
+    }));
+  }
+
   function renderIssues() {
     const list = allIssues(), errors = list.filter((i) => i.level === 'error').length;
     const box = $('issues');
@@ -437,7 +524,7 @@
 
   function jumpTo(key) {
     const id = +key.split('.')[0];
-    if (!byKey(key) && comp.days.some((d) => d.rows.some((r) => r.id === id))) { openDetails.add(id); render(); }
+    if (!byKey(key) && allPlans().some((p) => p.rows.some((r) => r.id === id))) { openDetails.add(id); render(); }
     if (key.startsWith('settings.')) $('settings').firstChild.open = true;
     const el = byKey(key);
     if (!el) return;
@@ -568,7 +655,7 @@
   $('undo').addEventListener('click', () => travel(-1));
   $('redo').addEventListener('click', () => travel(1));
   $('export').addEventListener('click', openExport);
-  $('add-day').addEventListener('click', () => { comp.days.push({ start: comp.days.at(-1).start || '09:00', rows: [] }); structure(); });
+  $('add-day').addEventListener('click', () => { comp.days.push({ rooms: comp.days.at(-1).rooms.map((p) => ({ start: p.start || '09:00', rows: [] })) }); structure(); });
   $('file-input').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); });
 
   document.addEventListener('keydown', (e) => {
@@ -587,7 +674,7 @@
     const draft = JSON.parse(localStorage.getItem(DRAFT_KEY));
     if (draft) {
       load(draft.text, draft.fileName, null);
-      savedText = draft.savedText;
+      savedText = E.serialize(E.deserialize(draft.savedText)); // may come from an older version
       if (isDirty()) toast('Your unsaved work from last time was restored');
     }
   } catch { /* no usable draft */ }

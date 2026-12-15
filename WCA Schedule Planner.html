@@ -46,12 +46,20 @@ input::placeholder { color: var(--muted); opacity: .85; }
 .file { display: flex; gap: 12px; align-items: baseline; flex: 1; }
 #file-state { color: var(--muted); font-size: 13px; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.events { display: flex; flex-wrap: wrap; gap: 5px; width: 100%; }
+.event { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); }
+.event svg { width: 20px; height: 20px; fill: currentColor; }
 
 .panel, .day, #settings details { background: var(--panel); border: 1px solid var(--line); border-radius: 9px; margin-bottom: 14px; }
-.panel { display: grid; grid-template-columns: 2.2fr 1fr 1fr 1fr 1fr 1fr; gap: 12px 14px; padding: 14px; }
+.panel { display: grid; grid-template-columns: 2.2fr 1fr 1fr 1fr; gap: 12px 14px; padding: 14px; }
 .field { display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; min-width: 0; }
 .field > span { font-size: 12.5px; color: var(--muted); }
 .field.required > span::after { content: " *"; color: var(--bad); }
+
+.rooms { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 28px; }
+.room { display: flex; max-width: 100%; align-items: flex-end; gap: 8px; }
+.room .field { flex: 0 1 112px; }
+.room .field:has([data-key$=".name"]) { flex-basis: 170px; }
 
 .issues { margin-bottom: 14px; border-radius: 9px; padding: 10px 14px; background: var(--soft); }
 .issues.error { background: var(--bad-bg); }
@@ -65,6 +73,17 @@ input::placeholder { color: var(--muted); opacity: .85; }
 .day-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 11px 14px; border-bottom: 1px solid var(--line); }
 .day-head label { display: flex; align-items: center; gap: 7px; }
 .day-head input { width: 112px; }
+.room-head { padding: 9px 14px; border-bottom: 0; }
+.room-name { font-weight: 600; font-size: 15px; }
+.plan + .plan { border-top: 6px solid var(--bg); }
+.overview { display: grid; grid-template-columns: max-content 1fr; gap: 5px 12px; padding: 11px 14px 6px; border-bottom: 6px solid var(--bg); font-size: 12px; }
+.lane-name { align-self: center; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lane { position: relative; height: 26px; border-radius: 5px; background: var(--bg); }
+.block { position: absolute; top: 0; bottom: 0; padding: 3px 5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 18px;
+  border: 1px solid var(--panel); border-radius: 5px; background: var(--accent); color: var(--accent-text); }
+.block.activity { background: var(--line); color: var(--text); }
+.hours { position: relative; height: 17px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.hours span { position: absolute; }
 .cols { display: grid; gap: 8px; align-items: center; padding: 0 10px;
   grid-template-columns: 22px 92px minmax(130px, 1.3fr) minmax(88px, .8fr) minmax(76px, .7fr) minmax(76px, .7fr) minmax(130px, 1fr) minmax(82px, .7fr) 76px 54px 118px; }
 .table-head { padding-top: 8px; padding-bottom: 6px; font-size: 12px; color: var(--muted); align-items: end; }
@@ -90,7 +109,7 @@ input::placeholder { color: var(--muted); opacity: .85; }
 .add { padding: 9px 14px; border-top: 1px solid var(--line); }
 .add select { width: 240px; border-style: dashed; cursor: pointer; }
 .empty { padding: 16px 14px; color: var(--muted); }
-.day.drop-here { outline: 2px solid var(--accent); }
+.plan.drop-here { outline: 2px solid var(--accent); }
 
 #settings { margin-top: 14px; }
 #settings summary { padding: 11px 14px; cursor: pointer; font-weight: 600; }
@@ -113,7 +132,7 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
 @media (max-width: 1040px) {
   .panel { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
   .day { overflow-x: auto; }
-  .table-head, .row, .day-head, .add { min-width: 1010px; }
+  .table-head, .row, .day-head, .overview, .add { min-width: 1010px; }
 }
 @media print {
   @page { size: A4 landscape; margin: 12mm; }
@@ -143,6 +162,7 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
     <span class="gap"></span>
     <button id="export" class="primary">Export schedule…</button>
   </div>
+  <div id="events" class="events" role="group" aria-label="Events in this competition" hidden></div>
 </header>
 
 <main id="app">
@@ -184,29 +204,32 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
 (function (root) {
   'use strict';
 
+  // ids: the official WCA event ids, used for the icons
   // kind: 'normal'  = limited by a time limit (or a cumulative one)
   //       'blind'   = duration is derived from the cumulative time limit
   //       'attempt' = every row is one attempt (FMC, Multi-Blind)
   const EVENTS = {
-    '2x2': { kind: 'normal', format: 'Avg of 5', attempt: 1.625 },
-    '3x3': { kind: 'normal', format: 'Avg of 5', attempt: 2.375 },
-    '4x4': { kind: 'normal', format: 'Avg of 5', attempt: 3.5, cutoff: true },
-    '5x5': { kind: 'normal', format: 'Avg of 5', attempt: 5, cutoff: true, hardFinal: true },
-    '6x6': { kind: 'normal', format: 'Mean of 3', attempt: 7.5, cutoff: true, hardFinal: true },
-    '7x7': { kind: 'normal', format: 'Mean of 3', attempt: 10, cutoff: true, hardFinal: true },
-    '3x3 OH': { kind: 'normal', format: 'Avg of 5', attempt: 2.5, cutoff: true },
-    '3x3 BLD': { kind: 'blind', format: 'Best of 3' },
-    '3x3 FMC': { kind: 'attempt', format: 'Mean of 3', attempt: 70, limitText: '60:00' },
-    'Megaminx': { kind: 'normal', format: 'Avg of 5', attempt: 4.5, cutoff: true, hardFinal: true },
-    'Pyraminx': { kind: 'normal', format: 'Avg of 5', attempt: 2 },
-    'Square-1': { kind: 'normal', format: 'Avg of 5', attempt: 3.25, cutoff: true, hardFinal: true },
-    'Clock': { kind: 'normal', format: 'Avg of 5', attempt: 3.75, cutoff: true, hardFinal: true },
-    'Skewb': { kind: 'normal', format: 'Avg of 5', attempt: 2 },
-    '4x4 BLD': { kind: 'blind', format: 'Best of 3', long: true },
-    '5x5 BLD': { kind: 'blind', format: 'Best of 3', long: true },
-    '3x3 MBLD': { kind: 'attempt', format: 'Best of 3', attempt: 75, limitText: '10 min/cube, max 60 min' },
-    '6x6 / 7x7': { kind: 'normal', format: 'Mean of 3', attempt: 8.75, cutoff: true, hardFinal: true, double: true },
-    '4x4 / 5x5 BLD': { kind: 'blind', format: 'Best of 3', long: true, double: true },
+    '2x2': { ids: ['222'], kind: 'normal', format: 'Avg of 5', attempt: 1.625 },
+    '3x3': { ids: ['333'], kind: 'normal', format: 'Avg of 5', attempt: 2.375 },
+    '4x4': { ids: ['444'], kind: 'normal', format: 'Avg of 5', attempt: 3.5, cutoff: true },
+    '5x5': { ids: ['555'], kind: 'normal', format: 'Avg of 5', attempt: 5, cutoff: true, hardFinal: true },
+    '6x6': { ids: ['666'], kind: 'normal', format: 'Mean of 3', attempt: 7.5, cutoff: true, hardFinal: true },
+    '7x7': { ids: ['777'], kind: 'normal', format: 'Mean of 3', attempt: 10, cutoff: true, hardFinal: true },
+    '3x3 OH': { ids: ['333oh'], kind: 'normal', format: 'Avg of 5', attempt: 2.5, cutoff: true },
+    '3x3 BLD': { ids: ['333bf'], kind: 'blind', format: 'Best of 3' },
+    '3x3 FMC': { ids: ['333fm'], kind: 'attempt', format: 'Mean of 3', attempt: 70, limitText: '60:00' },
+    'Megaminx': { ids: ['minx'], kind: 'normal', format: 'Avg of 5', attempt: 4.5, cutoff: true, hardFinal: true },
+    'Pyraminx': { ids: ['pyram'], kind: 'normal', format: 'Avg of 5', attempt: 2 },
+    'Square-1': { ids: ['sq1'], kind: 'normal', format: 'Avg of 5', attempt: 3.25, cutoff: true, hardFinal: true },
+    'Clock': { ids: ['clock'], kind: 'normal', format: 'Avg of 5', attempt: 3.75, cutoff: true, hardFinal: true },
+    'Skewb': { ids: ['skewb'], kind: 'normal', format: 'Avg of 5', attempt: 2 },
+    '4x4 BLD': { ids: ['444bf'], kind: 'blind', format: 'Best of 3', long: true },
+    '5x5 BLD': { ids: ['555bf'], kind: 'blind', format: 'Best of 3', long: true },
+    '3x3 MBLD': { ids: ['333mbf'], kind: 'attempt', format: 'Best of 3', attempt: 75, limitText: '10 min/cube, max 60 min' },
+    // Official from 2027-01-02 and not in the spreadsheet: the attempt time is an estimate
+    'FTO': { ids: ['fto'], kind: 'normal', format: 'Avg of 5', attempt: 4, cutoff: true, hardFinal: true },
+    '6x6 / 7x7': { ids: ['666', '777'], kind: 'normal', format: 'Mean of 3', attempt: 8.75, cutoff: true, hardFinal: true, double: true },
+    '4x4 / 5x5 BLD': { ids: ['444bf', '555bf'], kind: 'blind', format: 'Best of 3', long: true, double: true },
   };
 
   const ACTIVITIES = {
@@ -236,22 +259,25 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
   }
 
   function newRow(item) {
-    const row = { item, title: '', noCutoff: false, format: '', fixed: '' };
+    const row = { item, title: '', noCutoff: false, format: '', fixed: '', earliest: null };
     for (const f of ROW_NUMBERS) row[f] = null;
     return row;
   }
 
+  // Each day has one timetable per room: day.rooms[i] belongs to comp.rooms[i].
   function newCompetition() {
     return {
-      name: '', startDate: '', timers: null, stages: 1, fixedSeating: false, extraTime: 0,
-      settings: defaultSettings(), days: [{ start: '09:00', rows: [] }],
+      name: '', startDate: '', rooms: [{ name: 'Main room', timers: null, stages: 1 }], fixedSeating: false, extraTime: 0,
+      settings: defaultSettings(), days: [{ rooms: [{ start: '09:00', rows: [] }] }],
     };
   }
+
+  const roomName = (comp, i) => comp.rooms[i].name.trim() || `Room ${i + 1}`;
 
   // ---- files -------------------------------------------------------------
 
   const FILE_FORMAT = 'wca-schedule-planner';
-  const FILE_VERSION = 1;
+  const FILE_VERSION = 2; // version 1 had no rooms
 
   function serialize(comp) {
     // Passing through the sanitizer drops anything that is only used by the GUI.
@@ -274,8 +300,9 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
     const comp = newCompetition();
     comp.name = str(d.name);
     comp.startDate = /^\d{4}-\d{2}-\d{2}$/.test(d.startDate) ? d.startDate : '';
-    comp.timers = count(d.timers);
-    comp.stages = count(d.stages);
+    const rooms = Array.isArray(d.rooms) && d.rooms.length ? d.rooms : [{ name: 'Main room', timers: d.timers, stages: d.stages }];
+    comp.rooms = rooms.map((r) => ({ name: str(r && r.name), timers: count(r && r.timers), stages: count(r && r.stages) }));
+    comp.days = [{ rooms: comp.rooms.map(() => ({ start: '09:00', rows: [] })) }];
     comp.fixedSeating = d.fixedSeating === true;
     comp.extraTime = num(d.extraTime, -Infinity) ?? 0;
     const s = d.settings || {};
@@ -290,21 +317,29 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
       }
     }
     if (Array.isArray(d.days) && d.days.length) {
-      comp.days = d.days.map((day) => ({
-        start: parseClock(day && day.start) === null ? '' : day.start,
-        rows: (Array.isArray(day && day.rows) ? day.rows : []).filter((r) => r && isItem(r.item)).map((r) => {
-          const row = newRow(r.item);
-          row.title = str(r.title);
-          row.noCutoff = r.noCutoff === true;
-          row.format = FORMATS.includes(r.format) ? r.format : '';
-          row.fixed = r.fixed === 'yes' || r.fixed === 'no' ? r.fixed : '';
-          for (const f of ROW_NUMBERS) row[f] = num(r[f], f === 'extra' ? -Infinity : 0);
-          for (const f of ['groups', 'stages', 'timers', 'competitors']) row[f] = count(row[f]);
-          return row;
-        }),
-      }));
+      comp.days = d.days.map((day) => {
+        const plans = Array.isArray(day && day.rooms) ? day.rooms : [day];
+        return { rooms: comp.rooms.map((_, i) => sanitizePlan(plans[i])) };
+      });
     }
     return comp;
+  }
+
+  function sanitizePlan(plan) {
+    return {
+      start: parseClock(plan && plan.start) === null ? '' : plan.start,
+      rows: (Array.isArray(plan && plan.rows) ? plan.rows : []).filter((r) => r && isItem(r.item)).map((r) => {
+        const row = newRow(r.item);
+        row.title = str(r.title);
+        row.noCutoff = r.noCutoff === true;
+        row.format = FORMATS.includes(r.format) ? r.format : '';
+        row.fixed = r.fixed === 'yes' || r.fixed === 'no' ? r.fixed : '';
+        row.earliest = parseClock(r.earliest) === null ? null : r.earliest;
+        for (const f of ROW_NUMBERS) row[f] = num(r[f], f === 'extra' ? -Infinity : 0);
+        for (const f of ['groups', 'stages', 'timers', 'competitors']) row[f] = count(row[f]);
+        return row;
+      }),
+    };
   }
 
   const isItem = (name) => name === CUSTOM || Object.hasOwn(EVENTS, name) || Object.hasOwn(ACTIVITIES, name);
@@ -365,35 +400,65 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
     return inRound === 3 ? EVENTS[item].format : 'Best of ' + inRound;
   }
 
+  /**
+   * Returns { days, issues }. Each day has `rooms` (rows in the same places as in comp) and
+   * `order`, the rows of all rooms in the order in which they start.
+   */
   function compute(comp) {
     const issues = [];
     const totals = {};
-    for (const day of comp.days) for (const r of day.rows) totals[r.item] = (totals[r.item] || 0) + 1;
+    for (const day of comp.days) for (const plan of day.rooms) for (const r of plan.rows) totals[r.item] = (totals[r.item] || 0) + 1;
+    const several = comp.rooms.length > 1;
 
-    const general = (field, message, level = 'error') => issues.push({ level, day: null, row: null, field, message });
-    if (!comp.name.trim()) general('name', 'Competition name is missing');
-    if (!comp.timers) general('timers', 'Number of prepared timers is missing');
-    if (!comp.stages) general('stages', 'Number of stages is missing');
+    const issue = (level, field, message, { day = null, room = null, row = null } = {}) => issues.push({ level, day, room, row, field, message });
+    if (!comp.name.trim()) issue('error', 'name', 'Competition name is missing');
+    comp.rooms.forEach((r, room) => {
+      const where = several ? `${roomName(comp, room)}: ` : '';
+      const text = (t) => where + (several ? t : t[0].toUpperCase() + t.slice(1));
+      if (!r.timers) issue('error', 'timers', text('number of prepared timers is missing'), { room });
+      if (!r.stages) issue('error', 'stages', text('number of stages is missing'), { room });
+    });
 
     const seen = {}, previous = {};
     const days = comp.days.map((day, di) => {
-      const startMin = parseClock(day.start);
-      const add = (level, field, message, ri = null) => issues.push({ level, day: di, row: ri, field, message });
-      if (startMin === null) add('error', 'start', `Day ${di + 1}: start time is missing`);
-      if (!day.rows.length) add('warn', null, `Day ${di + 1} is empty`);
+      const dayIssues = [];
+      const plans = day.rooms.map((plan, room) => {
+        const start = parseClock(plan.start);
+        const label = `Day ${di + 1}` + (several ? `, ${roomName(comp, room)}` : '');
+        if (start === null && (plan.rows.length || !several)) issue('error', 'start', `${label}: start time is missing`, { day: di, room });
+        return {
+          room, label, rows: plan.rows, out: [], start: clock(start === null ? null : start * 100),
+          // Times are kept in whole hundredths of a minute so that sums are exact. `elapsed` is null
+          // when unknown; `position` then goes on with what is known, to put the rooms in order.
+          elapsed: start === null ? null : start * 100, position: (start ?? 0) * 100,
+        };
+      });
 
-      // Elapsed time is kept in whole hundredths of a minute so that sums are exact.
-      let elapsed = startMin === null ? null : startMin * 100;
-      const clock = () => (elapsed === null ? null : Math.ceil(elapsed / 500) * 5); // column B
-      const firstStart = clock();
+      if (day.rooms.every((plan) => !plan.rows.length)) issue('warn', null, `Day ${di + 1} is empty`, { day: di });
 
-      const rows = day.rows.map((row, ri) => {
+      // The rooms run in parallel. Rounds are numbered in the order in which they start, so
+      // the next row is always taken from the room that gets to it first.
+      const order = [];
+      const next = (p) => Math.max(p.position, (parseClock(p.rows[p.out.length].earliest) ?? 0) * 100);
+      for (;;) {
+        const open = plans.filter((p) => p.out.length < p.rows.length);
+        if (!open.length) break;
+        const plan = open.reduce((a, b) => (next(b) < next(a) ? b : a));
+        plan.position = next(plan);
+        if (plan.elapsed !== null) plan.elapsed = plan.position;
+        order.push(computeRow(plan));
+      }
+
+      function computeRow(plan) {
+        const ri = plan.out.length, row = plan.rows[ri];
         const n = (seen[row.item] = (seen[row.item] || 0) + 1);
+        const prev = previous[row.item];
+        const add = (level, field, what) => dayIssues.push([plan.room, ri, level, field, `${plan.label}, ${what}`]);
         const missing = [];
         const ctx = {
-          comp, row, n, total: totals[row.item], prev: previous[row.item],
+          comp, row, n, total: totals[row.item], prev, room: comp.rooms[plan.room],
           need: (field, what) => missing.push({ field, what }),
-          warn: (field, what) => add('warn', field, `Day ${di + 1}, ${name}: ${what}`, ri),
+          warn: (field, what) => add('warn', field, `${name}: ${what}`),
         };
         const event = EVENTS[row.item];
         let name = row.item === CUSTOM ? row.title.trim() || CUSTOM : row.item;
@@ -401,29 +466,47 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
         if (event) {
           const info = roundInfo(event.kind, n, ctx.total);
           name += ' ' + info.label;
-          if (info.tooMany) add('error', 'item', `Day ${di + 1}, ${row.item}: ${info.label.toLowerCase()} (at most ${event.kind === 'attempt' ? '4 rounds of 3 attempts' : '4 rounds'})`, ri);
+          if (info.tooMany) add('error', 'item', `${row.item}: ${info.label.toLowerCase()} (at most ${event.kind === 'attempt' ? '4 rounds of 3 attempts' : '4 rounds'})`);
+          if (prev && prev.day === di && prev.endsAt !== null && plan.elapsed !== null && plan.elapsed < prev.endsAt) {
+            ctx.warn('item', `starts before ${prev.round} has ended in ${prev.room}`);
+          }
           out = event.kind === 'attempt' ? calcAttemptRow(ctx, event) : calcEvent(ctx, event, info);
           out.round = info.label;
           previous[row.item] = out;
         } else {
           out = calcActivity(ctx);
         }
-        for (const m of missing) add('error', m.field, `Day ${di + 1}, ${name}: ${m.what}`, ri);
+        for (const m of missing) add('error', m.field, `${name}: ${m.what}`);
 
         out.name = row.item === CUSTOM ? row.title.trim() : row.item;
         out.isEvent = !!event;
-        out.start = clock();
-        elapsed = elapsed === null || out.duration === null ? null : elapsed + Math.round(out.duration * 100);
-        out.end = clock();
+        out.day = di;
+        out.room = roomName(comp, plan.room);
+        out.start = clock(plan.elapsed);
+        const length = Math.round((out.duration ?? 0) * 100);
+        plan.position += length;
+        plan.elapsed = plan.elapsed === null || out.duration === null ? null : plan.elapsed + length;
+        out.endsAt = plan.elapsed;
+        out.end = clock(plan.elapsed);
+        plan.out.push(out);
         return out;
-      });
+      }
 
-      const end = clock();
-      if (end !== null && end >= 1440) add('warn', null, `Day ${di + 1} runs past midnight`);
-      return { start: firstStart, end, rows };
+      // List them in the order in which they are shown on the page, not in that of the calculation.
+      dayIssues.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      for (const [room, row, level, field, message] of dayIssues) issue(level, field, message, { day: di, room, row });
+
+      const rooms = plans.map((p) => ({ start: p.start, end: clock(p.elapsed), rows: p.out }));
+      const used = rooms.filter((r) => r.rows.length);
+      const end = !used.length ? rooms[0].end : used.some((r) => r.end === null) ? null : Math.max(...used.map((r) => r.end));
+      if (end !== null && end >= 1440) issue('warn', null, `Day ${di + 1} runs past midnight`, { day: di });
+      return { end, rooms, order };
     });
     return { days, issues };
   }
+
+  /** Column B: hundredths of a minute -> minutes, rounded up to the next 5 */
+  const clock = (hundredths) => (hundredths === null ? null : Math.ceil(hundredths / 500) * 5);
 
   function calcActivity({ comp, row, need }) {
     const fallback = row.item === CUSTOM ? null : comp.settings.activity[row.item];
@@ -447,10 +530,10 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
     };
   }
 
-  function calcEvent({ comp, row, n, prev, need, warn }, event, info) {
+  function calcEvent({ comp, room, row, n, prev, need, warn }, event, info) {
     const s = comp.settings;
     const blind = event.kind === 'blind';
-    const defaults = { format: event.format, extra: comp.extraTime, stages: comp.stages, timers: comp.timers, fixed: comp.fixedSeating };
+    const defaults = { format: event.format, extra: comp.extraTime, stages: room.stages, timers: room.timers, fixed: comp.fixedSeating };
 
     // F, G: later rounds reuse the limits of the previous round unless new ones are entered
     let timeLimit = blind ? null : row.timeLimit;
@@ -475,8 +558,8 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
     if (n > 1 && competitors === 0) need('competitors', 'nobody is left for this round');
     if (prev && prev.competitors && competitors > prev.competitors) warn('competitors', 'more competitors than in the previous round');
 
-    const stages = row.stages ?? comp.stages;                                        // N
-    const timers = row.timers ?? comp.timers;                                        // O
+    const stages = row.stages ?? room.stages;                                        // N
+    const timers = row.timers ?? room.timers;                                        // O
     const fixed = row.fixed ? row.fixed === 'yes' : comp.fixedSeating;               // P
     const extra = row.extra ?? comp.extraTime;                                       // L
     const format = row.format || event.format;                                       // E
@@ -571,7 +654,7 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
   }
 
   root.Engine = {
-    EVENTS, ACTIVITIES, CUSTOM, FORMATS, FACTORS, defaultSettings, newRow, newCompetition,
+    EVENTS, ACTIVITIES, CUSTOM, FORMATS, FACTORS, defaultSettings, newRow, newCompetition, roomName,
     serialize, deserialize, compute, parseClock, formatClock, parseLimit, formatLimit,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
@@ -599,6 +682,7 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
     { key: 'cutoff', label: 'Cutoff', type: 'text', get: (r) => E.formatLimit(r.cutoff) },
     { key: 'competitors', label: 'Competitors', type: 'num' },
   ];
+  const ROOM_COLUMN = { key: 'room', label: 'Room', type: 'text' }; // only with more than one room
   const DETAIL_COLUMNS = [
     { key: 'duration', label: 'Minutes', type: 'num' },
     { key: 'groups', label: 'Groups', type: 'num' },
@@ -624,7 +708,8 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
   }
 
   function buildTable(comp, result, details) {
-    const columns = details ? [...COLUMNS, ...DETAIL_COLUMNS] : COLUMNS;
+    const columns = details ? [...COLUMNS, ...DETAIL_COLUMNS] : [...COLUMNS];
+    if (comp.rooms.length > 1) columns.splice(2, 0, ROOM_COLUMN);
     return {
       title: comp.name.trim() || 'Competition schedule',
       columns,
@@ -634,7 +719,7 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
           title: dayTitle(comp.startDate, i),
           number: i + 1,
           date: d ? d.toISOString().slice(0, 10) : '',
-          rows: day.rows.map((r) => columns.map((c) => {
+          rows: day.order.map((r) => columns.map((c) => {
             const v = c.get ? c.get(r) : r[c.key];
             if (v === undefined || v === null || v === '') return null;
             return c.type === 'num' ? Math.round(v * 10) / 10 : v;
@@ -698,8 +783,7 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
 `;
   }
 
-  const ROUND_COL = COLUMNS.findIndex((c) => c.key === 'round');
-  const isActivity = (table, row) => row[ROUND_COL] === null;
+  const isActivity = (table, row) => row[table.columns.findIndex((c) => c.key === 'round')] === null;
 
   // ---- zip container (xlsx and ods are zip files) -----------------------------------
 
@@ -869,7 +953,7 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
     return w * size / 1000 * (bold ? 1.08 : 1);
   }
   function fit(s, size, bold, max) {
-    if (textWidth(s, size, bold) <= max) return s;
+    if (textWidth(s, size, bold) <= max + 0.01) return s; // tolerance for rounding errors
     while (s && textWidth(s + '…', size, bold) > max) s = s.slice(0, -1);
     return s + '…';
   }
@@ -967,10 +1051,53 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 </script>
 <script>
+/*
+ * The icons of the WCA events, in the order the WCA lists them: [id, name, content of a 500x500 svg].
+ * From https://github.com/cubing/icons (version 3.1.0), used under the MIT licence:
+ *
+ * Copyright (c) 2015 Devin Corr-Robinett
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+ * and associated documentation files (the "Software"), to deal in the Software without
+ * restriction, including without limitation the rights to use, copy, modify, merge, publish,
+ * distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+ * BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+ * DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
+globalThis.EventIcons = [
+  ['333', '3x3', '<path d="m29.056311 29.491526h116.05709v116.05709h-116.05709z"/><path d="m191.53624 29.491526h116.05709v116.05709h-116.05709z"/><path d="m354.01617 29.491526h116.05709v116.05709h-116.05709z"/><path d="m29.636597 191.97145h116.05709v116.05709h-116.05709z"/><path d="m192.11653 191.97145h116.05709v116.05709h-116.05709z"/><path d="m354.59647 191.97145h116.05709v116.05709h-116.05709z"/><path d="m29.926739 354.45139h116.05709v116.05709h-116.05709z"/><path d="m192.40666 354.45139h116.05709v116.05709h-116.05709z"/><path d="m354.8866 354.45139h116.05709v116.05709h-116.05709z"/>'],
+  ['222', '2x2', '<path d="m46.822033 46.822033h173.65401v173.65401h-173.65401z"/><path d="m279.52396 46.822033h173.65401v173.65401h-173.65401z"/><path d="m46.822033 279.52396h173.65401v173.65401h-173.65401z"/><path d="m279.52396 279.52396h173.65401v173.65401h-173.65401z"/>'],
+  ['444', '4x4', '<path d="m23.38427 20.337206h87.087601v87.087601h-87.087601z"/><path d="m145.11337 20.338326h87.08873v87.08873h-87.08873z"/><path d="m23.38427 144.35201h87.087601v87.086487h-87.087601z"/><path d="m145.11337 144.35313h87.08873v87.087601h-87.08873z"/><path d="m267.2374 20.712004h87.087601v87.087601h-87.087601z"/><path d="m388.96649 20.713123h87.089844v87.08873h-87.089844z" stroke-miterlimit="10"/><path d="m267.2374 144.72682h87.087601v87.086487h-87.087601z"/><path d="m388.96649 144.72792h87.089844v87.087601h-87.089844z"/><path d="m23.38427 268.74164h87.087601v87.089844h-87.087601z"/><path d="m145.11337 268.74164h87.08873v87.089844h-87.08873z"/><path d="m23.38427 392.75644h87.087601v87.087601h-87.087601z"/><path d="m145.11337 392.7587h87.08873v87.087601h-87.08873z"/><path d="m267.2374 268.74164h87.087601v87.087601h-87.087601z"/><path d="m388.96649 268.74164h87.089844v87.089844h-87.089844z"/><path d="m267.2374 392.75644h87.087601v87.087601h-87.087601z"/><path d="m388.96649 392.7587h87.089844v87.087601h-87.089844z"/>'],
+  ['555', '5x5', '<path d="m30.291468 26.824522h60.861931v60.861931h-60.861931z"/><path d="m124.81499 26.82568h60.861931v60.863091h-60.861931z"/><path d="m30.291468 123.12381h60.861931v60.860775h-60.861931z"/><path d="m124.81499 123.12495h60.861931v60.861931h-60.861931z"/><path d="m219.64548 27.115267h60.860775v60.861931h-60.860775z"/><path d="m314.16785 27.116425h60.863091v60.861931h-60.863091z"/><path d="m219.64548 123.41454h60.860775v60.860775h-60.860775z"/><path d="m314.16785 123.41571h60.863091v60.861931h-60.863091z"/><path d="m30.291468 219.71266h60.861931v60.864246h-60.861931z"/><path d="m124.81499 219.71266h60.861931v60.864246h-60.861931z"/><path d="m30.291468 316.0108h60.861931v60.863091h-60.861931z"/><path d="m124.81499 316.01312h60.861931v60.860775h-60.861931z"/><path d="m219.64548 219.71266h60.860775v60.861931h-60.860775z"/><path d="m314.16785 219.71266h60.863091v60.864246h-60.863091z"/><path d="m219.64548 316.0108h60.860775v60.863091h-60.860775z"/><path d="m314.16785 316.01312h60.863091v60.860775h-60.863091z"/><path d="m408.69138 27.116425h60.863091v60.861931h-60.863091z"/><path d="m408.69138 123.41571h60.863091v60.861931h-60.863091z"/><path d="m408.69138 219.71266h60.863091v60.864246h-60.863091z"/><path d="m408.69138 316.01312h60.863091v60.860775h-60.863091z"/><path d="m30.444365 412.31238h60.861931v60.863091h-60.861931z"/><path d="m124.9679 412.3147h60.861931v60.860775h-60.861931z"/><path d="m219.79839 412.31238h60.861931v60.863091h-60.861931z"/><path d="m314.31961 412.3147h60.865406v60.860775h-60.865406z"/><path d="m408.84314 412.3147h60.865406v60.860775h-60.865406z"/>'],
+  ['666', '6x6', '<path d="m21.848703 18.528433h55.984989v55.983826h-55.984989z"/><path d="m101.69347 18.528433h55.983826v55.984989h-55.983826z"/><path d="m21.848703 99.87114h55.984989v55.982662h-55.984989z"/><path d="m101.69347 99.869972h55.983826v55.983826h-55.983826z"/><path d="m182.44797 18.773035h55.982662v55.984989h-55.982662z"/><path d="m262.2869 18.773035h55.98732v55.984989h-55.98732z"/><path d="m182.44797 100.11575h55.982662v55.982662h-55.982662z"/><path d="m262.2869 100.11575h55.98732v55.983826h-55.98732z"/><path d="m21.848703 181.45615h55.984989v55.986153h-55.984989z"/><path d="m101.69347 181.45615h55.983826v55.986153h-55.983826z"/><path d="m21.848703 262.79886h55.984989v55.983826h-55.984989z"/><path d="m101.69347 262.80118h55.983826v55.982662h-55.983826z"/><path d="m182.44797 181.45615h55.982662v55.984989h-55.982662z"/><path d="m262.2869 181.45497h55.98732v55.98732h-55.98732z"/><path d="m182.44797 262.7977h55.982662v55.984989h-55.982662z"/><path d="m262.2869 262.80005h55.98732v55.982662h-55.98732z"/><path d="m341.47586 18.774208h55.984989v55.984989h-55.984989z"/><path d="m341.47586 100.11692h55.984989v55.983826h-55.984989z"/><path d="m341.47586 181.45615h55.984989v55.986153h-55.984989z"/><path d="m341.47586 262.80118h55.984989v55.982662h-55.984989z"/><path d="m21.979166 344.14273h55.983826v55.983826h-55.983826z"/><path d="m101.82161 344.14273h55.983826v55.983826h-55.983826z"/><path d="m182.57726 344.14273h55.983826v55.983826h-55.983826z"/><path d="m262.4162 344.14154h55.98732v55.983826h-55.98732z"/><path d="m341.604 344.14273h55.98732v55.983826h-55.98732z"/><path d="m421.44528 18.773035h55.98732v55.983826h-55.98732z"/><path d="m422.16397 100.11457h55.98732v55.983826h-55.98732z"/><path d="m422.16397 181.45615h55.98732v55.986153h-55.98732z"/><path d="m422.16397 262.79886h55.98732v55.982662h-55.98732z"/><path d="m421.57462 344.14044h55.98732v55.983826h-55.98732z"/><path d="m22.56855 425.48773h55.983826v55.983826h-55.983826z"/><path d="m102.41098 425.49008h55.984989v55.981499h-55.984989z"/><path d="m182.51202 425.48773h55.983826v55.983826h-55.983826z"/><path d="m262.35214 425.49008h55.98732v55.981499h-55.98732z"/><path d="m342.19455 425.49008h55.984989v55.981499h-55.984989z"/><path d="m422.16397 425.48773h55.98732v55.983826h-55.98732z"/>'],
+  ['777', '7x7', '<path d="m29.216 25.697481h46.130047v46.130047h-46.130047z"/><path d="m95.003593 25.696436h46.130047v46.132145h-46.130047z"/><path d="m29.216 92.719498h46.130047v46.131096h-46.130047z"/><path d="m95.003593 92.719498h46.130047v46.132145h-46.130047z"/><path d="m161.00478 25.898508h46.126907v46.131096h-46.126907z"/><path d="m226.78923 25.899555h46.131096v46.131096h-46.131096z"/><path d="m161.00478 92.922615h46.126907v46.129002h-46.126907z"/><path d="m226.78923 92.922615h46.131096v46.131096h-46.131096z"/><path d="m29.216 159.94357h46.130047v46.13319h-46.130047z"/><path d="m95.003593 159.94357h46.130047v46.13319h-46.130047z"/><path d="m29.216 226.96454h46.130047v46.132145h-46.130047z"/><path d="m95.003593 226.96873h46.130047v46.127953h-46.130047z"/><path d="m161.00478 159.94357h46.126907v46.131096h-46.126907z"/><path d="m226.78923 159.94357h46.131096v46.13319h-46.131096z"/><path d="m161.00478 226.96454h46.126907v46.132145h-46.126907z"/><path d="m226.78923 226.96873h46.131096v46.127953h-46.131096z"/><path d="m292.57892 25.899555h46.130047v46.131096h-46.130047z"/><path d="m292.57892 92.922615h46.130047v46.131096h-46.130047z"/><path d="m292.57892 159.94357h46.130047v46.13319h-46.130047z"/><path d="m292.57892 226.96873h46.130047v46.127953h-46.130047z"/><path d="m29.321747 293.99179h46.130047v46.127953h-46.130047z"/><path d="m95.109337 293.99179h46.130047v46.127953h-46.130047z"/><path d="m161.11157 293.99179h46.127953v46.127953h-46.127953z"/><path d="m226.89497 293.99179h46.134235v46.127953h-46.134235z"/><path d="m292.68463 293.99179h46.132145v46.127953h-46.132145z"/><path d="m358.47015 25.897463h46.130047v46.131096h-46.130047z"/><path d="m358.47015 92.920517h46.130047v46.131096h-46.130047z"/><path d="m358.47015 159.94254h46.130047v46.132145h-46.130047z"/><path d="m358.47015 226.96558h46.130047v46.129002h-46.130047z"/><path d="m424.25775 25.897463h46.130047v46.131096h-46.130047z"/><path d="m424.25775 92.920517h46.130047v46.131096h-46.130047z"/><path d="m424.25775 159.94254h46.130047v46.132145h-46.130047z"/><path d="m424.25775 226.96558h46.130047v46.129002h-46.130047z"/><path d="m358.57697 293.98972h46.132145v46.127953h-46.132145z"/><path d="m424.36453 293.98972h46.130047v46.127953h-46.130047z"/><path d="m29.321747 361.01273h46.132145v46.132145h-46.132145z"/><path d="m95.11039 361.01486h46.130047v46.130047h-46.130047z"/><path d="m161.11157 361.01273h46.127953v46.132145h-46.127953z"/><path d="m226.89706 361.01486h46.130047v46.130047h-46.130047z"/><path d="m292.68463 361.01486h46.127953v46.130047h-46.127953z"/><path d="m29.427494 428.03894h46.132145v46.130047h-46.132145z"/><path d="m95.217178 428.03894h46.130047v46.130047h-46.130047z"/><path d="m161.21837 428.03894h46.127953v46.130047h-46.127953z"/><path d="m227.00281 428.03894h46.13319v46.130047h-46.13319z"/><path d="m292.78934 428.03894h46.132145v46.130047h-46.132145z"/><path d="m358.57697 361.01273h46.130047v46.130047h-46.130047z"/><path d="m424.36453 361.01273h46.127953v46.130047h-46.127953z"/><path d="m358.68375 428.03687h46.132145v46.130047h-46.132145z"/><path d="m424.46924 428.03687h46.132145v46.130047h-46.132145z"/>'],
+  ['333bf', '3x3 Blindfolded', '<path d="m64.948 51.5h100v100h-100z"/><path d="m65.448 191.5h100v100h-100z"/><path d="m65.698 331.5h100v100h-100z"/><path d="m406.334 241.663c4.929-76.658 73.935-190.163-58.733-190.163-111.138 0-118.596 96.192-118.596 190.163 0 84.969 4.044 186.586 106.526 190.163 142.872 4.987 76.281-104.974 70.803-190.163z"/>'],
+  ['333fm', '3x3 Fewest Moves', '<g clip-rule="evenodd" fill-rule="evenodd"><path d="m233.65 349.13c28.964-79.663 57.749-158.833 86.686-238.421 39.981.633 75.703 13.602 106.74 38.845-28.854 79.365-57.585 158.397-86.531 238.013-32.38-21.474-68.053-34.377-106.895-38.437z"/><path d="m330.838 80.083c4.42-12.027 8.563-23.458 12.878-34.826.492-1.296 1.739-2.749 2.988-3.244 13.553-5.377 27.471-9.129 42.2-9.437 20.949-.437 35.875 10.381 48.05 25.878 5.233 6.663 9.434 14.146 13.986 21.33.604.951 1.014 2.52.665 3.501-4.166 11.724-8.492 23.391-12.912 35.446-32.797-21.733-68.405-34.528-107.855-38.648z"/><path d="m251.47 466.013c-.836-1.796-1.426-3.058-2.015-4.322-10.146-21.757-20.293-43.514-30.436-65.271-1.477-3.171.235-13.635 2.837-15.838.808-.685 2.329-.77 3.512-.734 37.824 1.162 71.613 13.455 101.417 36.785 2.047 1.602 2.333 2.969 1.693 5.562-1.72 6.972-5.656 10.951-12.381 13.901-21.527 9.446-42.704 19.694-64.627 29.917z"/></g><path d="m71.597 62.5h100v100h-100z"/><path d="m72.097 202.5h100v100h-100z"/><path d="m72.347 342.5h100v100h-100z"/>'],
+  ['333oh', '3x3 One-Handed', '<path clip-rule="evenodd" d="m298.473 332.997c0-2.802 0-5.242 0-8.212-14.722 0-29.174.015-43.626-.003-19.157-.023-38.316.072-57.472-.166-10.302-.129-18.292-7.216-20.328-17.286-1.853-9.163 3.034-19.079 12.012-22.986 3.381-1.472 7.402-2.037 11.135-2.051 40.813-.139 81.629.009 122.443-.161 9.123-.038 15.375 4.223 21.629 10.393 25.26 24.919 50.955 49.397 76.488 74.041 3.596 3.471 6.904 7.313 10.838 10.345 6.215 4.787 8.258 10.58 8.043 18.449-.553 20.143-.186 40.312-.184 60.47v8.481c-9.523-9.161-17.688-17.688-26.564-25.398-13.682-11.885-27.795-23.277-41.836-34.744-8.523-6.962-18.785-9.397-29.422-9.31-23.133.192-46.261 1.237-69.394 1.434-28.321.242-56.652-.366-84.968.079-12.632.199-23.001-4.502-31.481-12.761-29.835-29.058-59.207-58.59-88.763-87.933-6.604-6.557-8.228-14.462-5.22-22.947 2.912-8.216 9.268-12.885 18.003-13.75 6.879-.682 12.596 2 17.604 6.694 19.688 18.456 39.46 36.825 59.202 55.224 3.777 3.521 7.468 7.144 11.396 10.486 1.268 1.08 3.166 2.005 4.778 2.009 41.318.085 82.636.04 123.953.002.472-0 .942-.21 1.734-.399z" fill-rule="evenodd"/><path d="m131.259 43.322h55.921v55.921h-55.921z"/><path d="m209.549 43.322h55.921v55.921h-55.921z"/><path d="m287.838 43.322h55.922v55.921h-55.922z"/><path d="m131.539 121.612h55.921v55.921h-55.921z"/><path d="m209.828 121.612h55.922v55.921h-55.922z"/><path d="m288.117 121.612h55.922v55.921h-55.922z"/><path d="m131.679 199.901h55.921v55.921h-55.921z"/><path d="m209.968 199.901h55.92v55.921h-55.92z"/><path d="m288.258 199.901h55.92v55.921h-55.92z"/>'],
+  ['clock', 'Clock', '<path d="m250 40c-115.97979 0-210 94.0202-210 210s94.02021 210 210 210 210-94.0202 210-210-94.02021-210-210-210zm0 19.09375 50.6875 177.375h-.03125c1.28561 4.57324 1.96875 9.38875 1.96875 14.375 0 29.18623-23.5544 52.84375-52.625 52.84375-29.07061 0-52.625-23.65752-52.625-52.84375 0-4.98625.68314-9.80176 1.96875-14.375h-.0625zm0 65.8125-33.34375 116.65625h.03125c-.84551 3.00771-1.3125 6.15815-1.3125 9.4375 0 19.19513 15.50592 34.75 34.625 34.75 19.11911 0 34.625-15.55487 34.625-34.75 0-3.27935-.46699-6.42979-1.3125-9.4375h.03125z"/>'],
+  ['minx', 'Megaminx', '<path fill-rule="evenodd" d="M217.749 457.949H113.342L81.087 358.68l106.26-2.553zm47.804 0h-31.106l-30.445-101.967h91.996zm152.98-99.278-32.257 99.278H282.251l30.401-101.822zm-236.195-18.428L75.927 342.8l-9.608-29.571 87.59-60.471zm251.03-27.229-9.675 29.776-106.032-2.547 28.429-87.485zM332.395 243.13l-31.472 96.852H199.077l-31.473-96.852L250 183.271zm-183.77-6.167-87.466 60.386L29 198.372l84.466-61.369zm321.993-38.591-32.09 98.762-87.154-60.171 35.081-99.739zm-234.008-25.15-74.426 54.069-35.209-100.103 25.303-18.384zm136.335-45.814q-17.564 49.941-35.13 99.883l-74.426-54.069 84.145-64.276zm-38.92-28.276L250 163.315l-84.213-64.326 84.022-61.045z" clip-rule="evenodd"/>'],
+  ['pyram', 'Pyraminx', '<g clip-rule="evenodd" fill-rule="evenodd"><path d="m250.011 71.163c20.532 35.558 40.61 70.329 60.917 105.497-40.682 0-80.999 0-121.824 0 20.215-35.015 40.325-69.848 60.907-105.497z"/><path d="m98.746 333.155c20.443 35.413 40.466 70.099 60.748 105.233-40.658 0-80.703 0-121.493 0 20.275-35.124 40.326-69.861 60.745-105.233z"/><path d="m401.275 333.155c20.408 35.349 40.43 70.036 60.725 105.19-40.625 0-80.668 0-121.439 0 20.216-35.027 40.267-69.765 60.714-105.19z"/><path d="m189.235 438.43c20.374-35.287 40.388-69.953 60.733-105.188 20.383 35.302 40.432 70.026 60.732 105.188-40.684 0-80.713 0-121.465 0z"/><path d="m189.222 193.807h121.481c-20.283 35.137-40.336 69.875-60.733 105.213-20.347-35.242-40.372-69.922-60.748-105.213z"/><path d="m264.949 307.287c20.256-35.079 40.248-69.701 60.699-105.119 20.459 35.437 40.449 70.061 60.688 105.119-40.684 0-80.705 0-121.387 0z"/><path d="m325.604 430.023c-20.439-35.398-40.402-69.979-60.631-105.014h121.252c-20.19 34.971-40.155 69.557-60.621 105.014z"/><path d="m235.007 307.329c-40.677 0-80.64 0-121.344 0 20.236-35.051 40.229-69.681 60.671-105.088 20.427 35.38 40.421 70.01 60.673 105.088z"/><path d="m113.753 324.944h121.242c-20.21 35.009-40.162 69.573-60.61 104.995-20.35-35.242-40.335-69.849-60.632-104.995z"/></g>'],
+  ['skewb', 'Skewb', '<path d="m215.48131-138.07208h276.13837v276.13837h-276.13837z" stroke-width=".955982" transform="matrix(.70710678 .70710678 -.70710678 .70710678 0 0)"/><path d="m43 43.5h187.5l-187.5 187.5z"/><path d="m43 456.5v-187.5l187.5 187.5z"/><path d="m457 456.5h-187.5l187.5-187.5z"/><path d="m457 43.5v187.5l-187.5-187.5z"/>'],
+  ['sq1', 'Square-1', '<path d="M183.986 450H50V316.013l183.027-49.042zm107.18 0h-82.332L250 296.365zM450 316.013V450H316.014L266.97 266.971zm-246.364-66.014L50 291.166v-82.333zM450 291.166l-153.634-41.167L450 208.833zm0-107.18-183.031 49.043L316.014 50H450zm-216.972 49.042L50 183.986V50h133.986zm16.971-29.394L208.834 50h82.332z"/>'],
+  ['444bf', '4x4 Blindfolded', '<path d="m72.955 160.303h74.748v74.747h-74.748z"/><path d="m73.328 264.949h74.748v74.747h-74.748z"/><path d="m73.516 369.595h74.747v74.748h-74.747z"/><path d="m72.861 55.657h74.747v74.748h-74.747z"/><path d="m414.75 249.918c4.929-76.658 73.935-190.163-58.733-190.163-111.138 0-118.596 96.192-118.596 190.163 0 84.969 4.044 186.586 106.526 190.163 142.872 4.986 76.281-104.975 70.803-190.163z"/>'],
+  ['555bf', '5x5 Blindfolded', '<path d="m74.941 219.813h61.192v61.192h-61.192z"/><path d="m75.247 305.481h61.193v61.191h-61.193z"/><path d="m75.4 391.149h61.192v61.192h-61.192z"/><path d="m74.865 134.144h61.192v61.192h-61.192z"/><path d="m74.827 48.474h61.191v61.192h-61.191z"/><path d="m413.248 249.918c4.928-76.658 73.934-190.163-58.734-190.163-111.137 0-118.595 96.192-118.595 190.163 0 84.969 4.044 186.586 106.527 190.163 142.87 4.986 76.279-104.975 70.802-190.163z"/>'],
+  ['333mbf', '3x3 Multi-Blind', '<path d="m32.565 107.062h40v40h-40z" transform="matrix(.7071 -.7071 .7071 .7071 -74.4511 74.3862)"/><path d="m72.164 67.464h39.999v40.001h-39.999z" transform="matrix(.7071 -.7071 .7071 .7071 -34.8528 90.788)"/><path d="m111.761 27.866h39.999v40.001h-39.999z" transform="matrix(.7071 -.7071 .7071 .7071 4.746 107.1909)"/><path d="m72.305 146.519h40.001v40.001h-40.001z" transform="matrix(.7071 -.7071 .7071 .7071 -90.7112 114.0419)"/><path d="m111.903 106.922h40.001v39.999h-40.001z" transform="matrix(.7071 -.7071 .7071 .7071 -51.1134 130.441)"/><path d="m151.501 67.323h40v40h-40z" transform="matrix(.7071 -.7071 .7071 .7071 -11.5154 146.8459)"/><path d="m111.974 186.046h39.999v40.001h-39.999z" transform="matrix(.7071 -.7071 .7071 .7071 -107.0435 153.6732)"/><path d="m151.572 146.448h39.999v40.001h-39.999z" transform="matrix(.7071 -.7071 .7071 .7071 -67.4445 170.067)"/><path d="m191.17 106.85h40.001v40.001h-40.001z" transform="matrix(.7071 -.7071 .7071 .7071 -27.8474 186.4691)"/><path d="m32.458 341.045h40.001v40.001h-40.001z" transform="matrix(.7071 -.7071 .7071 .7071 -239.9365 142.8461)"/><path d="m72.056 301.447h39.999v40.001h-39.999z" transform="matrix(.7071 -.7071 .7071 .7071 -200.3379 159.248)"/><path d="m111.654 261.849h39.999v40.001h-39.999z" transform="matrix(.7071 -.7071 .7071 .7071 -160.7393 175.6498)"/><path d="m72.197 380.502h40.001v40.001h-40.001z" transform="matrix(.7071 -.7071 .7071 .7071 -256.1935 182.498)"/><path d="m111.796 340.905h40v39.998h-40z" transform="matrix(.7071 -.7071 .7071 .7071 -216.5901 198.8882)"/><path d="m151.394 301.307h39.999v39.999h-39.999z" transform="matrix(.7071 -.7071 .7071 .7071 -176.9962 215.2961)"/><path d="m111.867 420.029h39.998v40h-39.998z" transform="matrix(.7071 -.7071 .7071 .7071 -272.525 222.1251)"/><path d="m151.465 380.43h39.999v40.001h-39.999z" transform="matrix(.7071 -.7071 .7071 .7071 -232.9237 238.5201)"/><path d="m191.062 340.833h40.001v40.001h-40.001z" transform="matrix(.7071 -.7071 .7071 .7071 -193.3268 254.9223)"/><path d="m443.368 249.918c4.93-76.658 73.936-190.163-58.732-190.163-111.139 0-118.596 96.192-118.596 190.163 0 84.969 4.043 186.586 106.525 190.163 142.873 4.986 76.282-104.975 70.803-190.163z"/>'],
+  ['fto', 'Face-Turning Octahedron', '<path d="M78.563 250 30 201.438v97.125zm0 129.5L30 328.625v97.125zm0-259L30 69.625v97.125zm64.75 64.75L94.75 134.375V231.5zM210.375 250 159.5 201.438v97.125zm-64.75 64.75L94.75 263.875V361zm-112.45 0 48.562-48.562v97.125zm0-129.5 48.562-48.562v97.125zM97.924 250l48.562-48.562v97.125zM250 78.562 298.563 30h-97.125zm-129.5 0L171.375 30H74.25zm259 0L430.375 30H333.25zm-64.75 64.75 50.875-48.562H268.5zM250 210.376l48.563-50.875h-97.125zm-64.75-64.75 50.875-50.875H139zm0-112.45 48.563 48.562h-97.125zm129.5 0 48.563 48.562h-97.125zM250 97.924l48.563 48.562h-97.125zM421.438 250 470 298.562v-97.125zm0-129.5L470 171.375V74.25zm0 259L470 430.375V333.25zm-64.75-64.75 48.562 50.875V268.5zM289.625 250l50.875 48.562v-97.125zm64.75-64.75 50.875 50.875V139zm112.45 0-48.562 48.562v-97.125zm0 129.5-48.562 48.562v-97.125zM402.076 250l-48.562 48.562v-97.125zM250 421.438 201.437 470h97.125zm129.5 0L328.625 470h97.125zm-259 0L69.625 470h97.125zm64.75-64.75-50.875 48.562H231.5zM250 289.625 201.437 340.5h97.125zm64.75 64.75-50.875 50.875H361zm0 112.45-48.562-48.562h97.125zm-129.5 0-48.562-48.562h97.125zm64.75-64.75-48.562-48.562h97.125z"/>'],
+];
+</script>
+<script>
 /* The user interface. All calculations are in engine.js, all file formats in exporters.js. */
 (function () {
   'use strict';
-  const E = globalThis.Engine, X = globalThis.Exporters;
+  const E = globalThis.Engine, X = globalThis.Exporters, ICONS = globalThis.EventIcons;
   const $ = (id) => document.getElementById(id);
   const DRAFT_KEY = 'wca-schedule-planner-draft';
 
@@ -1040,6 +1167,7 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
     limit: { parse: E.parseLimit, show: E.formatLimit, error: 'must be a time such as 2:30 or 2.5 (minutes)' },
     factor: { parse: (t) => { const n = number(t); return n >= 0 && n < 1e4 ? n : NaN; }, show: (n) => trim(n, 4), error: 'must be a number' },
     percent: { parse: (t) => { const n = number(t.replace(/\s*%$/, '')); return n >= 0 && n <= 1000 ? n / 100 : NaN; }, show: (n) => trim(n * 100), error: 'must be a percentage' },
+    clock: { parse: (t) => (E.parseClock(t) === null ? NaN : t.padStart(5, '0')), show: (t) => t, error: 'must be a time of day such as 13:30' },
     text: { parse: (t) => t, show: (t) => t },
   };
 
@@ -1050,7 +1178,7 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
   function input(target, field, kind, { key, label, placeholder = '', fallback = null, title = '' } = {}) {
     const k = KINDS[kind];
     const el = h('input', { type: 'text', title, autocomplete: 'off', 'aria-label': label, data: { key } });
-    if (kind !== 'text' && kind !== 'limit') el.inputMode = 'decimal';
+    if (!['text', 'limit', 'clock'].includes(kind)) el.inputMode = 'decimal';
     const show = () => { el.value = target[field] === null ? '' : k.show(target[field]); };
     show();
     el.addEventListener('input', () => {
@@ -1109,15 +1237,41 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
     $('general').replaceChildren(
       field('Competition name', input(comp, 'name', 'text', { key: 'name', label: 'Competition name' }), { required: true }),
       field('First day', date, { title: 'Optional. Used to show the date of each day.' }),
-      field('Prepared timers', input(comp, 'timers', 'count', { key: 'timers', label: 'Prepared timers' }),
-        { required: true, title: 'How many timer stations are set up. If the efficiently used timers of your rounds are nearly always equal to this number, more timers would speed things up.' }),
-      field('Stages', input(comp, 'stages', 'count', { key: 'stages', label: 'Stages' }),
-        { required: true, title: 'Number of stages / scrambling tables. Usually 1; more stages need more time between groups.' }),
       field('Fixed seating', select(fixed, 'v', [['no', 'No'], ['yes', 'Yes']], { key: 'fixedSeating', label: 'Fixed seating', onchange: () => { comp.fixedSeating = fixed.v === 'yes'; snapshot(); refresh(); } }),
         { title: 'Everybody keeps the same station for the whole group. Faster, but needs one judge per competitor.' }),
       field('Extra min. per round', input(comp, 'extraTime', 'signed', { key: 'extraTime', label: 'Extra minutes per round', placeholder: '0', fallback: 0 }),
         { title: 'Added to every round of every event. May be negative.' }),
+      h('div', { class: 'rooms' }, ...comp.rooms.map(renderRoom),
+        h('button', { id: 'add-room', title: 'For events that take place at the same time in another room', onclick: addRoom }, '+ Add room')),
     );
+  }
+
+  const several = () => comp.rooms.length > 1;
+
+  function renderRoom(room, i) {
+    const opt = (f, label) => input(room, f, 'count', { key: `rooms.${i}.${f}`, label: several() ? `${label} in room ${i + 1}` : label });
+    return h('div', { class: 'room' },
+      several() ? field('Room', input(room, 'name', 'text', { key: `rooms.${i}.name`, label: `Name of room ${i + 1}`, placeholder: `Room ${i + 1}` })) : null,
+      field('Prepared timers', opt('timers', 'Prepared timers'),
+        { required: true, title: 'How many timer stations are set up. If the efficiently used timers of your rounds are nearly always equal to this number, more timers would speed things up.' }),
+      field('Stages', opt('stages', 'Stages'),
+        { required: true, title: 'Number of stages / scrambling tables. Usually 1; more stages need more time between groups.' }),
+      several() ? h('button', { class: 'icon', title: 'Remove this room and everything planned in it', 'aria-label': `Remove room ${i + 1}`, onclick: () => removeRoom(i) }, '✕') : null);
+  }
+
+  function addRoom() {
+    comp.rooms.push({ name: several() ? '' : 'Side room', timers: null, stages: 1 });
+    for (const day of comp.days) day.rooms.push({ start: day.rooms[0].start, rows: [] });
+    structure();
+    byKey(`rooms.${comp.rooms.length - 1}.timers`).focus();
+  }
+
+  function removeRoom(i) {
+    const name = E.roomName(comp, i);
+    comp.rooms.splice(i, 1);
+    for (const day of comp.days) day.rooms.splice(i, 1);
+    structure();
+    toast(`${name} removed with everything planned in it. Use Undo to bring it back.`);
   }
 
   const HEADINGS = [['', ''], ['Time', ''], ['Event / activity', ''], ['Round', ''],
@@ -1134,41 +1288,80 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
   }
 
   function renderDay(day, di) {
-    const start = h('input', { type: 'time', value: day.start, required: true, data: { key: `${di}.start` }, onchange: () => { day.start = start.value; snapshot(); refresh(); } });
-    bindings.push((marks) => start.classList.toggle('error', marks.has(`${di}.start`)));
+    const planned = () => day.rooms.some((plan) => plan.rows.length);
+    const title = h('h2');
+    bindings.push(() => { title.textContent = X.dayTitle(comp.startDate, di); });
+    return h('section', { class: 'day' },
+      h('div', { class: 'day-head' }, title,
+        several() ? null : startField(day.rooms[0], di, 0),
+        output(() => (planned() ? `Ends at ${clock(result.days[di].end)}` : ''), 'muted'),
+        h('span', { class: 'gap' }),
+        comp.days.length > 1 ? h('button', { class: 'icon', onclick: () => { comp.days.splice(di, 1); structure(); toast(`Day ${di + 1} removed. Use Undo to bring it back.`); } }, 'Remove day') : null),
+      several() ? renderOverview(di) : null,
+      ...day.rooms.map((plan, pi) => renderPlan(plan, di, pi)));
+  }
 
-    const add = itemOptions(h('select', { 'aria-label': `Add to day ${di + 1}`, data: { key: `${di}.add` } }, h('option', { value: '' }, '+ Add event or activity…')));
+  function startField(plan, di, pi) {
+    const key = `${di}.${pi}.start`;
+    const start = h('input', { type: 'time', value: plan.start, data: { key }, onchange: () => { plan.start = start.value; snapshot(); refresh(); } });
+    bindings.push((marks) => start.classList.toggle('error', marks.has(key)));
+    return h('label', {}, 'Starts at', start);
+  }
+
+  /** What happens in one room on one day */
+  function renderPlan(plan, di, pi) {
+    const label = `Add to day ${di + 1}` + (several() ? `, ${E.roomName(comp, pi)}` : '');
+    const add = itemOptions(h('select', { 'aria-label': label, data: { key: `${di}.${pi}.add` } }, h('option', { value: '' }, '+ Add event or activity…')));
     add.addEventListener('change', () => {
       const row = withId(E.newRow(add.value));
-      day.rows.push(row);
+      plan.rows.push(row);
       structure();
       const first = document.querySelector(`[data-row="${row.id}"] input`);
       if (first) first.focus();
     });
 
-    const el = h('section', { class: 'day' },
-      h('div', { class: 'day-head' },
-        (() => { const t = h('h2'); bindings.push(() => { t.textContent = X.dayTitle(comp.startDate, di); }); return t; })(),
-        h('label', {}, 'Starts at', start),
-        output(() => (day.rows.length ? `Ends at ${clock(result.days[di].end)}` : ''), 'muted'),
-        h('span', { class: 'gap' }),
-        comp.days.length > 1 ? h('button', { class: 'icon', onclick: () => { comp.days.splice(di, 1); structure(); toast(`Day ${di + 1} removed. Use Undo to bring it back.`); } }, 'Remove day') : null),
-      day.rows.length ? h('div', { class: 'cols table-head' }, ...HEADINGS.map(([t, title], i) => h('span', { title, class: i === 8 || i === 9 ? 'num' : '' }, t)))
-        : h('div', { class: 'empty' }, 'Nothing planned yet. Add the first event or activity below; every further round of an event is added the same way.'),
-      ...day.rows.map((row, ri) => renderRow(row, di, ri)),
+    const el = h('div', { class: 'plan' },
+      several() ? h('div', { class: 'day-head room-head' }, output(() => E.roomName(comp, pi), 'room-name'), startField(plan, di, pi),
+        output(() => (plan.rows.length ? `Ends at ${clock(result.days[di].rooms[pi].end)}` : ''), 'muted')) : null,
+      plan.rows.length ? h('div', { class: 'cols table-head' }, ...HEADINGS.map(([t, title], i) => h('span', { title, class: i === 8 || i === 9 ? 'num' : '' }, t)))
+        : h('div', { class: 'empty' }, several() ? 'Nothing planned in this room on this day.' : 'Nothing planned yet. Add the first event or activity below; every further round of an event is added the same way.'),
+      ...plan.rows.map((row, ri) => renderRow(row, di, pi, ri)),
       h('div', { class: 'add' }, add));
 
     el.addEventListener('dragover', (e) => { if (dragged && !e.target.closest('.row')) { e.preventDefault(); markDrop(el, 'drop-here'); } });
-    el.addEventListener('drop', (e) => { if (dragged && !e.target.closest('.row')) { e.preventDefault(); moveRow(dragged, di, day.rows.length); } });
+    el.addEventListener('drop', (e) => { if (dragged && !e.target.closest('.row')) { e.preventDefault(); moveRow(dragged, plan, plan.rows.length); } });
+    return el;
+  }
+
+  /** The rooms of a day above each other on a common time axis, to see what overlaps */
+  function renderOverview(di) {
+    const el = h('div', { class: 'overview' });
+    bindings.push(() => {
+      const lanes = result.days[di].rooms.map((r) => r.rows.filter((x) => x.start !== null && x.end !== null));
+      const all = lanes.flat();
+      el.hidden = !all.length;
+      if (!all.length) return;
+      const from = Math.floor(Math.min(...all.map((x) => x.start)) / 60), to = Math.ceil(Math.max(...all.map((x) => x.end)) / 60);
+      const percent = (minutes) => `${minutes / 60 / Math.max(1, to - from) * 100}%`;
+      const step = Math.ceil((to - from) / 14), hours = [];
+      for (let hour = from; hour < to; hour += step) hours.push(h('span', { style: `left: ${percent((hour - from) * 60)}` }, E.formatClock(hour * 60)));
+      el.replaceChildren(
+        ...lanes.flatMap((rows, i) => [h('span', { class: 'lane-name' }, E.roomName(comp, i)), h('div', { class: 'lane' }, ...rows.map((x) => {
+          const text = [x.name, x.round].filter(Boolean).join(' ');
+          return h('div', { class: 'block' + (x.isEvent ? '' : ' activity'), title: `${E.formatClock(x.start)} – ${E.formatClock(x.end)}  ${text}`,
+            style: `left: ${percent(x.start - from * 60)}; width: ${percent(x.end - x.start)}` }, text);
+        }))]),
+        h('span'), h('div', { class: 'hours' }, ...hours));
+    });
     return el;
   }
 
   const clock = (m) => E.formatClock(m) + (m >= 1440 ? ' (+1 day)' : '');
 
-  function renderRow(row, di, ri) {
+  function renderRow(row, di, pi, ri) {
     const event = E.EVENTS[row.item];
     const key = (f) => `${row.id}.${f}`;
-    const out = () => result.days[di].rows[ri];
+    const out = () => result.days[di].rooms[pi].rows[ri];
     const def = (f, show = trim) => () => { const v = out().defaults[f]; return v === null || v === undefined ? '' : show(v); };
     const na = () => h('span', { class: 'na' }, '–');
 
@@ -1176,7 +1369,7 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
     item.value = row.item;
     item.addEventListener('change', () => {
       // Limits and cutoffs belong to the event, the number of people can be kept.
-      Object.assign(row, E.newRow(item.value), { competitors: event && E.EVENTS[item.value] ? row.competitors : null });
+      Object.assign(row, E.newRow(item.value), { earliest: row.earliest, competitors: event && E.EVENTS[item.value] ? row.competitors : null });
       structure();
     });
     bindings.push((marks) => item.classList.toggle('error', marks.get(key('item')) === 'error'));
@@ -1202,18 +1395,19 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
       cells.push(output(() => trim(out().groups), 'out num'));
     }
 
-    const day = comp.days[di];
-    const first = di === 0 && ri === 0, last = di === comp.days.length - 1 && ri === day.rows.length - 1;
-    const detailsButton = event ? h('button', { class: 'icon', title: 'Details and fine tuning', 'aria-label': 'Details', 'aria-expanded': openDetails.has(row.id), data: { key: key('details') }, onclick: () => toggleDetails(row.id) }, openDetails.has(row.id) ? '▴' : '▾') : null;
+    // At the top or bottom of a list, the arrows go on to the next room or day.
+    const plans = allPlans(), plan = comp.days[di].rooms[pi], at = plans.indexOf(plan);
+    const first = at === 0 && ri === 0, last = at === plans.length - 1 && ri === plan.rows.length - 1;
+    const detailsButton = h('button', { class: 'icon', title: 'Details and fine tuning', 'aria-label': 'Details', 'aria-expanded': openDetails.has(row.id), data: { key: key('details') }, onclick: () => toggleDetails(row.id) }, openDetails.has(row.id) ? '▴' : '▾');
     const buttons = h('span', { class: 'row-buttons' }, detailsButton,
-      h('button', { class: 'icon', title: 'Move up', 'aria-label': 'Move up', disabled: first, data: { key: key('up') }, onclick: () => (ri ? moveRow(row, di, ri - 1) : moveRow(row, di - 1, comp.days[di - 1].rows.length)) }, '↑'),
-      h('button', { class: 'icon', title: 'Move down', 'aria-label': 'Move down', disabled: last, data: { key: key('down') }, onclick: () => (ri < day.rows.length - 1 ? moveRow(row, di, ri + 2) : moveRow(row, di + 1, 0)) }, '↓'),
-      h('button', { class: 'icon', title: 'Remove', 'aria-label': 'Remove', onclick: () => { day.rows.splice(ri, 1); structure(); toast(`${row.item} removed. Use Undo to bring it back.`); } }, '✕'));
+      h('button', { class: 'icon', title: 'Move up', 'aria-label': 'Move up', disabled: first, data: { key: key('up') }, onclick: () => (ri ? moveRow(row, plan, ri - 1) : moveRow(row, plans[at - 1], plans[at - 1].rows.length)) }, '↑'),
+      h('button', { class: 'icon', title: 'Move down', 'aria-label': 'Move down', disabled: last, data: { key: key('down') }, onclick: () => (ri < plan.rows.length - 1 ? moveRow(row, plan, ri + 2) : moveRow(row, plans[at + 1], 0)) }, '↓'),
+      h('button', { class: 'icon', title: 'Remove', 'aria-label': 'Remove', onclick: () => { plan.rows.splice(ri, 1); structure(); toast(`${row.item} removed. Use Undo to bring it back.`); } }, '✕'));
 
     const grip = h('span', { class: 'grip', draggable: true, title: 'Drag to reorder' }, '⠿');
     const el = h('div', { class: 'row' + (event ? '' : ' activity'), data: { row: row.id } },
       h('div', { class: 'cols' }, grip, output(() => `${E.formatClock(out().start)} – ${E.formatClock(out().end)}`, 'time'), item, ...cells, buttons),
-      event && openDetails.has(row.id) ? renderDetails(row, event, key, out, def) : null);
+      openDetails.has(row.id) ? renderDetails(row, event, key, out, def) : null);
 
     grip.addEventListener('dragstart', (e) => {
       dragged = row;
@@ -1224,7 +1418,7 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
     grip.addEventListener('dragend', () => { dragged = null; markDrop(null); });
     const below = (e) => { const r = el.getBoundingClientRect(); return e.clientY > r.top + r.height / 2; };
     el.addEventListener('dragover', (e) => { if (dragged) { e.preventDefault(); markDrop(el, below(e) ? 'drop-after' : 'drop-before'); } });
-    el.addEventListener('drop', (e) => { if (dragged) { e.preventDefault(); moveRow(dragged, di, ri + (below(e) ? 1 : 0)); } });
+    el.addEventListener('drop', (e) => { if (dragged) { e.preventDefault(); moveRow(dragged, plan, ri + (below(e) ? 1 : 0)); } });
     return el;
   }
 
@@ -1252,11 +1446,14 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
       bindings.push(() => { const v = get(out()); o.textContent = v === null || v === undefined || v === '' ? '–' : typeof v === 'number' ? trim(v) : v; });
       return h('div', { class: 'calc', title }, h('span', {}, label), o);
     };
+    const earliest = opt('earliest', 'clock', 'Not before (time of day)', 'The earliest start, e.g. 13:30. If everything before it ends sooner, the room stays empty until then.');
+    if (!event) return h('div', { class: 'details' }, earliest);
     const normal = event.kind === 'normal', seated = event.kind !== 'attempt';
     const makes = normal ? opt('makesCutoff', 'whole0', 'Make cutoff / cumulative', 'How many are expected to do all attempts. Suggested: 80% with a cutoff, 90% with a cumulative limit.') : null;
     if (makes) bindings.push(() => { makes.hidden = !out().limited; });
     return h('div', { class: 'details' },
       h('h3', {}, 'Fine tuning (empty = automatic value)'),
+      earliest,
       opt('extra', 'signed', 'Extra minutes', 'Added to the calculated time, may be negative. For example when you expect a lack of scramblers.'),
       seated ? field('Format', select(row, 'format', [['', () => `Automatic (${event.format})`], ...E.FORMATS.map((f) => [f, f])], { key: key('format'), label: 'Format' })) : calc('Format', (o) => o.format),
       makes,
@@ -1323,12 +1520,13 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
     dropMark = el;
     if (el) el.classList.add(cls);
   }
-  /** Put the row in front of what is now at position `ri` of day `di` */
-  function moveRow(row, di, ri) {
-    const from = comp.days.findIndex((d) => d.rows.includes(row));
-    const at = comp.days[from].rows.indexOf(row);
-    comp.days[from].rows.splice(at, 1);
-    comp.days[di].rows.splice(from === di && at < ri ? ri - 1 : ri, 0, row);
+  const allPlans = () => comp.days.flatMap((d) => d.rooms);
+  /** Put the row in front of what is now at position `ri` of `plan` (one room on one day) */
+  function moveRow(row, plan, ri) {
+    const from = allPlans().find((p) => p.rows.includes(row));
+    const at = from.rows.indexOf(row);
+    from.rows.splice(at, 1);
+    plan.rows.splice(from === plan && at < ri ? ri - 1 : ri, 0, row);
     dragged = null;
     structure();
   }
@@ -1345,7 +1543,7 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
 
   function render() {
     const focused = document.activeElement && document.activeElement.dataset.key;
-    for (const day of comp.days) for (const row of day.rows) if (!row.id) withId(row);
+    for (const plan of allPlans()) for (const row of plan.rows) if (!row.id) withId(row);
     bindings = [];
     unreadable.clear();
     result = E.compute(comp);
@@ -1360,9 +1558,10 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
   const byKey = (key) => document.querySelector(`[data-key="${CSS.escape(key)}"]`);
 
   function issueKey(issue) {
-    if (issue.row !== null) return `${comp.days[issue.day].rows[issue.row].id}.${issue.field}`;
-    if (issue.day !== null) return `${issue.day}.${issue.field || 'add'}`;
-    return issue.field;
+    const { day, room, row, field } = issue;
+    if (row !== null) return `${comp.days[day].rooms[room].rows[row].id}.${field}`;
+    if (day !== null) return `${day}.${room || 0}.${field || 'add'}`;
+    return room !== null ? `rooms.${room}.${field}` : field;
   }
 
   /** Recalculate and update everything in place, without touching the focus */
@@ -1375,6 +1574,7 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
     }
     for (const update of bindings) update(marks);
     renderIssues();
+    renderEvents();
     const dirty = isDirty();
     $('file-state').textContent = (fileName || 'New competition') + (dirty ? ' – unsaved changes' : '');
     document.title = (dirty ? '• ' : '') + (comp.name.trim() || 'New competition') + ' – WCA Schedule Planner';
@@ -1395,6 +1595,20 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
     return list.sort((a, b) => (a.level === 'error' ? 0 : 1) - (b.level === 'error' ? 0 : 1));
   }
 
+  /** The icons of all events in the schedule, in the header */
+  function renderEvents() {
+    const used = new Set(allPlans().flatMap((p) => p.rows.flatMap((r) => (E.EVENTS[r.item] ? E.EVENTS[r.item].ids : []))));
+    const ids = [...used].join();
+    if ($('events').dataset.ids === ids) return;
+    $('events').dataset.ids = ids;
+    $('events').hidden = !used.size;
+    $('events').replaceChildren(...ICONS.filter(([id]) => used.has(id)).map(([, name, shapes]) => {
+      const icon = h('span', { class: 'event', title: name, role: 'img', 'aria-label': name });
+      icon.innerHTML = `<svg viewBox="0 0 500 500" aria-hidden="true">${shapes}</svg>`; // constant, from icons.js
+      return icon;
+    }));
+  }
+
   function renderIssues() {
     const list = allIssues(), errors = list.filter((i) => i.level === 'error').length;
     const box = $('issues');
@@ -1406,7 +1620,7 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
 
   function jumpTo(key) {
     const id = +key.split('.')[0];
-    if (!byKey(key) && comp.days.some((d) => d.rows.some((r) => r.id === id))) { openDetails.add(id); render(); }
+    if (!byKey(key) && allPlans().some((p) => p.rows.some((r) => r.id === id))) { openDetails.add(id); render(); }
     if (key.startsWith('settings.')) $('settings').firstChild.open = true;
     const el = byKey(key);
     if (!el) return;
@@ -1537,7 +1751,7 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
   $('undo').addEventListener('click', () => travel(-1));
   $('redo').addEventListener('click', () => travel(1));
   $('export').addEventListener('click', openExport);
-  $('add-day').addEventListener('click', () => { comp.days.push({ start: comp.days.at(-1).start || '09:00', rows: [] }); structure(); });
+  $('add-day').addEventListener('click', () => { comp.days.push({ rooms: comp.days.at(-1).rooms.map((p) => ({ start: p.start || '09:00', rows: [] })) }); structure(); });
   $('file-input').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); });
 
   document.addEventListener('keydown', (e) => {
@@ -1556,7 +1770,7 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
     const draft = JSON.parse(localStorage.getItem(DRAFT_KEY));
     if (draft) {
       load(draft.text, draft.fileName, null);
-      savedText = draft.savedText;
+      savedText = E.serialize(E.deserialize(draft.savedText)); // may come from an older version
       if (isDirty()) toast('Your unsaved work from last time was restored');
     }
   } catch { /* no usable draft */ }

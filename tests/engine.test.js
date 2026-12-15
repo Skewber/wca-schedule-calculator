@@ -11,18 +11,18 @@ const read = (p) => fs.readFileSync(path.join(__dirname, p), 'utf8');
 /** One-day competition from [item, fields] pairs, with everything required filled in */
 function comp(rows, extra = {}) {
   const c = E.newCompetition();
-  Object.assign(c, { name: 'Test', timers: 16, stages: 1 }, extra);
-  c.days[0].rows = rows.map(([item, f]) => Object.assign(E.newRow(item), f));
+  Object.assign(c, { name: 'Test', rooms: [{ name: 'Main room', timers: 16, stages: 1 }] }, extra);
+  c.days[0].rooms[0].rows = rows.map(([item, f]) => Object.assign(E.newRow(item), f));
   return c;
 }
 const run = (rows, extra) => {
   const r = E.compute(comp(rows, extra));
-  return { rows: r.days[0].rows, issues: r.issues, day: r.days[0] };
+  return { rows: r.days[0].rooms[0].rows, issues: r.issues, day: r.days[0] };
 };
 
 test('reproduces every calculated cell of the Kubkvarna 2022 sheet', () => {
   const result = E.compute(E.deserialize(read('../examples/Kubkvarna 2022.schedule.json')));
-  const rows = result.days.flatMap((d) => d.rows);
+  const rows = result.days.flatMap((d) => d.order);
   const expected = JSON.parse(read('kubkvarna-expected.json'));
   assert.equal(rows.length, expected.length);
   assert.deepEqual(result.issues, []);
@@ -50,7 +50,7 @@ test('missing required fields are reported and make the following times unknown'
 
 test('general required fields are reported', () => {
   const c = E.newCompetition();
-  c.days[0].start = '';
+  c.days[0].rooms[0].start = '';
   assert.deepEqual(E.compute(c).issues.map((i) => i.field), ['name', 'timers', 'start', null]);
 });
 
@@ -62,11 +62,11 @@ test('"no cutoff" satisfies the cutoff requirement', () => {
 
 test('rounds are numbered across days and the last one is the final', () => {
   const c = comp([['3x3', { timeLimit: 10, competitors: 100 }], ['3x3', {}]]);
-  c.days.push({ start: '09:00', rows: [E.newRow('3x3')] });
+  c.days.push({ rooms: [{ start: '09:00', rows: [E.newRow('3x3')] }] });
   const r = E.compute(c);
-  assert.deepEqual(r.days.flatMap((d) => d.rows.map((x) => x.round)), ['Round 1', 'Round 2', 'Final']);
-  assert.deepEqual(r.days.flatMap((d) => d.rows.map((x) => x.competitors)), [100, 75, 56]);
-  assert.equal(r.days[1].rows[0].timeLimit, 10);
+  assert.deepEqual(r.days.flatMap((d) => d.order.map((x) => x.round)), ['Round 1', 'Round 2', 'Final']);
+  assert.deepEqual(r.days.flatMap((d) => d.order.map((x) => x.competitors)), [100, 75, 56]);
+  assert.equal(r.days[1].order[0].timeLimit, 10);
 });
 
 test('a changed round 2 size carries on to round 3', () => {
@@ -109,7 +109,7 @@ test('limits can be written as m:ss or as decimal minutes', () => {
 });
 
 test('saving and loading keeps everything, and foreign files are refused', () => {
-  const c = comp([['4x4', { timeLimit: 5, cutoff: 1.5, competitors: 30, extra: -5, fixed: 'yes', format: 'Best of 3', actual: 44 }]], { startDate: '2027-05-01' });
+  const c = comp([['4x4', { timeLimit: 5, cutoff: 1.5, competitors: 30, extra: -5, fixed: 'yes', format: 'Best of 3', actual: 44, earliest: '10:15' }]], { startDate: '2027-05-01' });
   c.settings.attempt['4x4'] = 3.1;
   assert.deepEqual(E.deserialize(E.serialize(c)), c);
   assert.throws(() => E.deserialize('{"a":1}'), /not a file saved by/);
@@ -122,8 +122,74 @@ test('broken values in a file are dropped, not trusted', () => {
     days: [{ start: '99:99', rows: [{ item: 'constructor' }, null, { item: '3x3', competitors: 1.5, format: 'x' }] }],
   }));
   assert.equal(c.name, '');
-  assert.equal(c.timers, null);
+  assert.deepEqual(c.rooms, [{ name: 'Main room', timers: null, stages: null }]);
   assert.equal(c.settings.attempt['3x3'], 2.375);
   assert.equal(c.settings.advance, 0.75);
-  assert.deepEqual(c.days, [{ start: '', rows: [E.newRow('3x3')] }]);
+  assert.deepEqual(c.days, [{ rooms: [{ start: '', rows: [E.newRow('3x3')] }] }]);
+});
+
+/** Two rooms on one day. Every list is [item, fields] pairs. */
+function twoRooms(main, side, start = '09:00') {
+  const c = comp(main);
+  c.rooms.push({ name: 'Side room', timers: 8, stages: 2 });
+  c.days[0].rooms.push({ start, rows: side.map(([item, f]) => Object.assign(E.newRow(item), f)) });
+  return c;
+}
+
+test('rooms run at the same time, with their own start, timers and stages', () => {
+  const r = E.compute(twoRooms([['Lunch', {}], ['Awards', {}]], [['3x3 BLD', { cumulative: 10, competitors: 16 }]], '09:30'));
+  const [main, side] = r.days[0].rooms;
+  assert.deepEqual(r.issues, []);
+  assert.deepEqual([main.start, main.end, side.start], [540, 615, 570]);
+  assert.deepEqual([side.rows[0].timers, side.rows[0].stages, side.rows[0].room], [8, 2, 'Side room']);
+  assert.equal(r.days[0].end, Math.max(main.end, side.end));
+  assert.deepEqual(r.days[0].order.map((x) => x.name), ['Lunch', '3x3 BLD', 'Awards']);
+});
+
+test('a room does not change what is calculated for the other one', () => {
+  const rows = [['3x3', { timeLimit: 10, competitors: 100 }], ['Lunch', {}], ['3x3', {}]];
+  const strip = (list) => list.map(({ ...r }) => r);
+  assert.deepEqual(strip(E.compute(twoRooms(rows, [['4x4 BLD', { cumulative: 60, competitors: 9 }]])).days[0].rooms[0].rows), strip(run(rows).rows));
+});
+
+test('rounds are numbered by their start, whichever room they are in', () => {
+  const first = ['3x3', { timeLimit: 10, competitors: 40 }];
+  const r = E.compute(twoRooms([['Lunch', { duration: 300 }], ['3x3', {}]], [first]));
+  assert.deepEqual(r.issues, []);
+  assert.equal(r.days[0].rooms[1].rows[0].round, 'Round 1');
+  assert.deepEqual([r.days[0].rooms[0].rows[1].round, r.days[0].rooms[0].rows[1].competitors], ['Final', 30]);
+});
+
+test('a round that starts before the previous one has ended is flagged', () => {
+  const { issues } = E.compute(twoRooms([['3x3', { timeLimit: 10, competitors: 100 }]], [['3x3', {}]], '09:10'));
+  assert.deepEqual(issues.map((i) => [i.level, i.room, i.message]), [['warn', 1, 'Day 1, Side room, 3x3 Final: starts before Round 1 has ended in Main room']]);
+});
+
+test('"not before" leaves the room empty until then, but never moves a start forward', () => {
+  const { rows, day } = run([['Lunch', {}], ['Awards', { earliest: '13:30' }], ['Break', { earliest: '09:00' }]]);
+  assert.deepEqual(rows.map((r) => [r.start, r.end]), [[540, 600], [810, 825], [825, 840]]);
+  assert.equal(day.end, 840);
+});
+
+test('missing fields are reported for the room they belong to; unused rooms need no start time', () => {
+  const c = twoRooms([['Lunch', {}]], []);
+  c.rooms[1].timers = null;
+  c.days[0].rooms[1].start = '';
+  assert.deepEqual(E.compute(c).issues.map((i) => [i.room, i.field, i.message]), [[1, 'timers', 'Side room: number of prepared timers is missing']]);
+  c.days[0].rooms[1].rows.push(E.newRow('Lunch'));
+  assert.ok(E.compute(c).issues.some((i) => i.room === 1 && i.field === 'start'));
+});
+
+test('several rooms survive saving, and files from before rooms existed can be opened', () => {
+  const c = twoRooms([['Lunch', {}]], [['3x3 BLD', { cumulative: 10, competitors: 16 }]], '09:30');
+  assert.deepEqual(E.deserialize(E.serialize(c)), c);
+  const old = E.deserialize(JSON.stringify({ format: 'wca-schedule-planner', version: 1, timers: 12, stages: 2, days: [{ start: '08:00', rows: [{ item: 'Lunch' }] }] }));
+  assert.deepEqual(old.rooms, [{ name: 'Main room', timers: 12, stages: 2 }]);
+  assert.deepEqual(old.days, [{ rooms: [{ start: '08:00', rows: [E.newRow('Lunch')] }] }]);
+});
+
+test('every event has an icon and every icon an event', () => {
+  require('../src/icons.js');
+  const used = new Set(Object.values(E.EVENTS).flatMap((e) => e.ids));
+  assert.deepEqual([...used].sort(), globalThis.EventIcons.map(([id]) => id).sort());
 });

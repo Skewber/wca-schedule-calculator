@@ -20,6 +20,7 @@
     { key: 'cutoff', label: 'Cutoff', type: 'text', get: (r) => E.formatLimit(r.cutoff) },
     { key: 'competitors', label: 'Competitors', type: 'num' },
   ];
+  const ROOM_COLUMN = { key: 'room', label: 'Room', type: 'text' }; // only with more than one room
   const DETAIL_COLUMNS = [
     { key: 'duration', label: 'Minutes', type: 'num' },
     { key: 'groups', label: 'Groups', type: 'num' },
@@ -45,7 +46,8 @@
   }
 
   function buildTable(comp, result, details) {
-    const columns = details ? [...COLUMNS, ...DETAIL_COLUMNS] : COLUMNS;
+    const columns = details ? [...COLUMNS, ...DETAIL_COLUMNS] : [...COLUMNS];
+    if (comp.rooms.length > 1) columns.splice(2, 0, ROOM_COLUMN);
     return {
       title: comp.name.trim() || 'Competition schedule',
       columns,
@@ -55,7 +57,7 @@
           title: dayTitle(comp.startDate, i),
           number: i + 1,
           date: d ? d.toISOString().slice(0, 10) : '',
-          rows: day.rows.map((r) => columns.map((c) => {
+          rows: day.order.map((r) => columns.map((c) => {
             const v = c.get ? c.get(r) : r[c.key];
             if (v === undefined || v === null || v === '') return null;
             return c.type === 'num' ? Math.round(v * 10) / 10 : v;
@@ -119,8 +121,7 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
 `;
   }
 
-  const ROUND_COL = COLUMNS.findIndex((c) => c.key === 'round');
-  const isActivity = (table, row) => row[ROUND_COL] === null;
+  const isActivity = (table, row) => row[table.columns.findIndex((c) => c.key === 'round')] === null;
 
   // ---- zip container (xlsx and ods are zip files) -----------------------------------
 
@@ -290,7 +291,7 @@ th{background:#e8ecf2}td.num,th.num{text-align:right}tr.activity td{background:#
     return w * size / 1000 * (bold ? 1.08 : 1);
   }
   function fit(s, size, bold, max) {
-    if (textWidth(s, size, bold) <= max) return s;
+    if (textWidth(s, size, bold) <= max + 0.01) return s; // tolerance for rounding errors
     while (s && textWidth(s + '…', size, bold) > max) s = s.slice(0, -1);
     return s + '…';
   }

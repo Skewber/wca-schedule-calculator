@@ -9,29 +9,32 @@
 (function (root) {
   'use strict';
 
+  // ids: the official WCA event ids, used for the icons
   // kind: 'normal'  = limited by a time limit (or a cumulative one)
   //       'blind'   = duration is derived from the cumulative time limit
   //       'attempt' = every row is one attempt (FMC, Multi-Blind)
   const EVENTS = {
-    '2x2': { kind: 'normal', format: 'Avg of 5', attempt: 1.625 },
-    '3x3': { kind: 'normal', format: 'Avg of 5', attempt: 2.375 },
-    '4x4': { kind: 'normal', format: 'Avg of 5', attempt: 3.5, cutoff: true },
-    '5x5': { kind: 'normal', format: 'Avg of 5', attempt: 5, cutoff: true, hardFinal: true },
-    '6x6': { kind: 'normal', format: 'Mean of 3', attempt: 7.5, cutoff: true, hardFinal: true },
-    '7x7': { kind: 'normal', format: 'Mean of 3', attempt: 10, cutoff: true, hardFinal: true },
-    '3x3 OH': { kind: 'normal', format: 'Avg of 5', attempt: 2.5, cutoff: true },
-    '3x3 BLD': { kind: 'blind', format: 'Best of 3' },
-    '3x3 FMC': { kind: 'attempt', format: 'Mean of 3', attempt: 70, limitText: '60:00' },
-    'Megaminx': { kind: 'normal', format: 'Avg of 5', attempt: 4.5, cutoff: true, hardFinal: true },
-    'Pyraminx': { kind: 'normal', format: 'Avg of 5', attempt: 2 },
-    'Square-1': { kind: 'normal', format: 'Avg of 5', attempt: 3.25, cutoff: true, hardFinal: true },
-    'Clock': { kind: 'normal', format: 'Avg of 5', attempt: 3.75, cutoff: true, hardFinal: true },
-    'Skewb': { kind: 'normal', format: 'Avg of 5', attempt: 2 },
-    '4x4 BLD': { kind: 'blind', format: 'Best of 3', long: true },
-    '5x5 BLD': { kind: 'blind', format: 'Best of 3', long: true },
-    '3x3 MBLD': { kind: 'attempt', format: 'Best of 3', attempt: 75, limitText: '10 min/cube, max 60 min' },
-    '6x6 / 7x7': { kind: 'normal', format: 'Mean of 3', attempt: 8.75, cutoff: true, hardFinal: true, double: true },
-    '4x4 / 5x5 BLD': { kind: 'blind', format: 'Best of 3', long: true, double: true },
+    '2x2': { ids: ['222'], kind: 'normal', format: 'Avg of 5', attempt: 1.625 },
+    '3x3': { ids: ['333'], kind: 'normal', format: 'Avg of 5', attempt: 2.375 },
+    '4x4': { ids: ['444'], kind: 'normal', format: 'Avg of 5', attempt: 3.5, cutoff: true },
+    '5x5': { ids: ['555'], kind: 'normal', format: 'Avg of 5', attempt: 5, cutoff: true, hardFinal: true },
+    '6x6': { ids: ['666'], kind: 'normal', format: 'Mean of 3', attempt: 7.5, cutoff: true, hardFinal: true },
+    '7x7': { ids: ['777'], kind: 'normal', format: 'Mean of 3', attempt: 10, cutoff: true, hardFinal: true },
+    '3x3 OH': { ids: ['333oh'], kind: 'normal', format: 'Avg of 5', attempt: 2.5, cutoff: true },
+    '3x3 BLD': { ids: ['333bf'], kind: 'blind', format: 'Best of 3' },
+    '3x3 FMC': { ids: ['333fm'], kind: 'attempt', format: 'Mean of 3', attempt: 70, limitText: '60:00' },
+    'Megaminx': { ids: ['minx'], kind: 'normal', format: 'Avg of 5', attempt: 4.5, cutoff: true, hardFinal: true },
+    'Pyraminx': { ids: ['pyram'], kind: 'normal', format: 'Avg of 5', attempt: 2 },
+    'Square-1': { ids: ['sq1'], kind: 'normal', format: 'Avg of 5', attempt: 3.25, cutoff: true, hardFinal: true },
+    'Clock': { ids: ['clock'], kind: 'normal', format: 'Avg of 5', attempt: 3.75, cutoff: true, hardFinal: true },
+    'Skewb': { ids: ['skewb'], kind: 'normal', format: 'Avg of 5', attempt: 2 },
+    '4x4 BLD': { ids: ['444bf'], kind: 'blind', format: 'Best of 3', long: true },
+    '5x5 BLD': { ids: ['555bf'], kind: 'blind', format: 'Best of 3', long: true },
+    '3x3 MBLD': { ids: ['333mbf'], kind: 'attempt', format: 'Best of 3', attempt: 75, limitText: '10 min/cube, max 60 min' },
+    // Official from 2027-01-02 and not in the spreadsheet: the attempt time is an estimate
+    'FTO': { ids: ['fto'], kind: 'normal', format: 'Avg of 5', attempt: 4, cutoff: true, hardFinal: true },
+    '6x6 / 7x7': { ids: ['666', '777'], kind: 'normal', format: 'Mean of 3', attempt: 8.75, cutoff: true, hardFinal: true, double: true },
+    '4x4 / 5x5 BLD': { ids: ['444bf', '555bf'], kind: 'blind', format: 'Best of 3', long: true, double: true },
   };
 
   const ACTIVITIES = {
@@ -61,22 +64,25 @@
   }
 
   function newRow(item) {
-    const row = { item, title: '', noCutoff: false, format: '', fixed: '' };
+    const row = { item, title: '', noCutoff: false, format: '', fixed: '', earliest: null };
     for (const f of ROW_NUMBERS) row[f] = null;
     return row;
   }
 
+  // Each day has one timetable per room: day.rooms[i] belongs to comp.rooms[i].
   function newCompetition() {
     return {
-      name: '', startDate: '', timers: null, stages: 1, fixedSeating: false, extraTime: 0,
-      settings: defaultSettings(), days: [{ start: '09:00', rows: [] }],
+      name: '', startDate: '', rooms: [{ name: 'Main room', timers: null, stages: 1 }], fixedSeating: false, extraTime: 0,
+      settings: defaultSettings(), days: [{ rooms: [{ start: '09:00', rows: [] }] }],
     };
   }
+
+  const roomName = (comp, i) => comp.rooms[i].name.trim() || `Room ${i + 1}`;
 
   // ---- files -------------------------------------------------------------
 
   const FILE_FORMAT = 'wca-schedule-planner';
-  const FILE_VERSION = 1;
+  const FILE_VERSION = 2; // version 1 had no rooms
 
   function serialize(comp) {
     // Passing through the sanitizer drops anything that is only used by the GUI.
@@ -99,8 +105,9 @@
     const comp = newCompetition();
     comp.name = str(d.name);
     comp.startDate = /^\d{4}-\d{2}-\d{2}$/.test(d.startDate) ? d.startDate : '';
-    comp.timers = count(d.timers);
-    comp.stages = count(d.stages);
+    const rooms = Array.isArray(d.rooms) && d.rooms.length ? d.rooms : [{ name: 'Main room', timers: d.timers, stages: d.stages }];
+    comp.rooms = rooms.map((r) => ({ name: str(r && r.name), timers: count(r && r.timers), stages: count(r && r.stages) }));
+    comp.days = [{ rooms: comp.rooms.map(() => ({ start: '09:00', rows: [] })) }];
     comp.fixedSeating = d.fixedSeating === true;
     comp.extraTime = num(d.extraTime, -Infinity) ?? 0;
     const s = d.settings || {};
@@ -115,21 +122,29 @@
       }
     }
     if (Array.isArray(d.days) && d.days.length) {
-      comp.days = d.days.map((day) => ({
-        start: parseClock(day && day.start) === null ? '' : day.start,
-        rows: (Array.isArray(day && day.rows) ? day.rows : []).filter((r) => r && isItem(r.item)).map((r) => {
-          const row = newRow(r.item);
-          row.title = str(r.title);
-          row.noCutoff = r.noCutoff === true;
-          row.format = FORMATS.includes(r.format) ? r.format : '';
-          row.fixed = r.fixed === 'yes' || r.fixed === 'no' ? r.fixed : '';
-          for (const f of ROW_NUMBERS) row[f] = num(r[f], f === 'extra' ? -Infinity : 0);
-          for (const f of ['groups', 'stages', 'timers', 'competitors']) row[f] = count(row[f]);
-          return row;
-        }),
-      }));
+      comp.days = d.days.map((day) => {
+        const plans = Array.isArray(day && day.rooms) ? day.rooms : [day];
+        return { rooms: comp.rooms.map((_, i) => sanitizePlan(plans[i])) };
+      });
     }
     return comp;
+  }
+
+  function sanitizePlan(plan) {
+    return {
+      start: parseClock(plan && plan.start) === null ? '' : plan.start,
+      rows: (Array.isArray(plan && plan.rows) ? plan.rows : []).filter((r) => r && isItem(r.item)).map((r) => {
+        const row = newRow(r.item);
+        row.title = str(r.title);
+        row.noCutoff = r.noCutoff === true;
+        row.format = FORMATS.includes(r.format) ? r.format : '';
+        row.fixed = r.fixed === 'yes' || r.fixed === 'no' ? r.fixed : '';
+        row.earliest = parseClock(r.earliest) === null ? null : r.earliest;
+        for (const f of ROW_NUMBERS) row[f] = num(r[f], f === 'extra' ? -Infinity : 0);
+        for (const f of ['groups', 'stages', 'timers', 'competitors']) row[f] = count(row[f]);
+        return row;
+      }),
+    };
   }
 
   const isItem = (name) => name === CUSTOM || Object.hasOwn(EVENTS, name) || Object.hasOwn(ACTIVITIES, name);
@@ -190,35 +205,65 @@
     return inRound === 3 ? EVENTS[item].format : 'Best of ' + inRound;
   }
 
+  /**
+   * Returns { days, issues }. Each day has `rooms` (rows in the same places as in comp) and
+   * `order`, the rows of all rooms in the order in which they start.
+   */
   function compute(comp) {
     const issues = [];
     const totals = {};
-    for (const day of comp.days) for (const r of day.rows) totals[r.item] = (totals[r.item] || 0) + 1;
+    for (const day of comp.days) for (const plan of day.rooms) for (const r of plan.rows) totals[r.item] = (totals[r.item] || 0) + 1;
+    const several = comp.rooms.length > 1;
 
-    const general = (field, message, level = 'error') => issues.push({ level, day: null, row: null, field, message });
-    if (!comp.name.trim()) general('name', 'Competition name is missing');
-    if (!comp.timers) general('timers', 'Number of prepared timers is missing');
-    if (!comp.stages) general('stages', 'Number of stages is missing');
+    const issue = (level, field, message, { day = null, room = null, row = null } = {}) => issues.push({ level, day, room, row, field, message });
+    if (!comp.name.trim()) issue('error', 'name', 'Competition name is missing');
+    comp.rooms.forEach((r, room) => {
+      const where = several ? `${roomName(comp, room)}: ` : '';
+      const text = (t) => where + (several ? t : t[0].toUpperCase() + t.slice(1));
+      if (!r.timers) issue('error', 'timers', text('number of prepared timers is missing'), { room });
+      if (!r.stages) issue('error', 'stages', text('number of stages is missing'), { room });
+    });
 
     const seen = {}, previous = {};
     const days = comp.days.map((day, di) => {
-      const startMin = parseClock(day.start);
-      const add = (level, field, message, ri = null) => issues.push({ level, day: di, row: ri, field, message });
-      if (startMin === null) add('error', 'start', `Day ${di + 1}: start time is missing`);
-      if (!day.rows.length) add('warn', null, `Day ${di + 1} is empty`);
+      const dayIssues = [];
+      const plans = day.rooms.map((plan, room) => {
+        const start = parseClock(plan.start);
+        const label = `Day ${di + 1}` + (several ? `, ${roomName(comp, room)}` : '');
+        if (start === null && (plan.rows.length || !several)) issue('error', 'start', `${label}: start time is missing`, { day: di, room });
+        return {
+          room, label, rows: plan.rows, out: [], start: clock(start === null ? null : start * 100),
+          // Times are kept in whole hundredths of a minute so that sums are exact. `elapsed` is null
+          // when unknown; `position` then goes on with what is known, to put the rooms in order.
+          elapsed: start === null ? null : start * 100, position: (start ?? 0) * 100,
+        };
+      });
 
-      // Elapsed time is kept in whole hundredths of a minute so that sums are exact.
-      let elapsed = startMin === null ? null : startMin * 100;
-      const clock = () => (elapsed === null ? null : Math.ceil(elapsed / 500) * 5); // column B
-      const firstStart = clock();
+      if (day.rooms.every((plan) => !plan.rows.length)) issue('warn', null, `Day ${di + 1} is empty`, { day: di });
 
-      const rows = day.rows.map((row, ri) => {
+      // The rooms run in parallel. Rounds are numbered in the order in which they start, so
+      // the next row is always taken from the room that gets to it first.
+      const order = [];
+      const next = (p) => Math.max(p.position, (parseClock(p.rows[p.out.length].earliest) ?? 0) * 100);
+      for (;;) {
+        const open = plans.filter((p) => p.out.length < p.rows.length);
+        if (!open.length) break;
+        const plan = open.reduce((a, b) => (next(b) < next(a) ? b : a));
+        plan.position = next(plan);
+        if (plan.elapsed !== null) plan.elapsed = plan.position;
+        order.push(computeRow(plan));
+      }
+
+      function computeRow(plan) {
+        const ri = plan.out.length, row = plan.rows[ri];
         const n = (seen[row.item] = (seen[row.item] || 0) + 1);
+        const prev = previous[row.item];
+        const add = (level, field, what) => dayIssues.push([plan.room, ri, level, field, `${plan.label}, ${what}`]);
         const missing = [];
         const ctx = {
-          comp, row, n, total: totals[row.item], prev: previous[row.item],
+          comp, row, n, total: totals[row.item], prev, room: comp.rooms[plan.room],
           need: (field, what) => missing.push({ field, what }),
-          warn: (field, what) => add('warn', field, `Day ${di + 1}, ${name}: ${what}`, ri),
+          warn: (field, what) => add('warn', field, `${name}: ${what}`),
         };
         const event = EVENTS[row.item];
         let name = row.item === CUSTOM ? row.title.trim() || CUSTOM : row.item;
@@ -226,29 +271,47 @@
         if (event) {
           const info = roundInfo(event.kind, n, ctx.total);
           name += ' ' + info.label;
-          if (info.tooMany) add('error', 'item', `Day ${di + 1}, ${row.item}: ${info.label.toLowerCase()} (at most ${event.kind === 'attempt' ? '4 rounds of 3 attempts' : '4 rounds'})`, ri);
+          if (info.tooMany) add('error', 'item', `${row.item}: ${info.label.toLowerCase()} (at most ${event.kind === 'attempt' ? '4 rounds of 3 attempts' : '4 rounds'})`);
+          if (prev && prev.day === di && prev.endsAt !== null && plan.elapsed !== null && plan.elapsed < prev.endsAt) {
+            ctx.warn('item', `starts before ${prev.round} has ended in ${prev.room}`);
+          }
           out = event.kind === 'attempt' ? calcAttemptRow(ctx, event) : calcEvent(ctx, event, info);
           out.round = info.label;
           previous[row.item] = out;
         } else {
           out = calcActivity(ctx);
         }
-        for (const m of missing) add('error', m.field, `Day ${di + 1}, ${name}: ${m.what}`, ri);
+        for (const m of missing) add('error', m.field, `${name}: ${m.what}`);
 
         out.name = row.item === CUSTOM ? row.title.trim() : row.item;
         out.isEvent = !!event;
-        out.start = clock();
-        elapsed = elapsed === null || out.duration === null ? null : elapsed + Math.round(out.duration * 100);
-        out.end = clock();
+        out.day = di;
+        out.room = roomName(comp, plan.room);
+        out.start = clock(plan.elapsed);
+        const length = Math.round((out.duration ?? 0) * 100);
+        plan.position += length;
+        plan.elapsed = plan.elapsed === null || out.duration === null ? null : plan.elapsed + length;
+        out.endsAt = plan.elapsed;
+        out.end = clock(plan.elapsed);
+        plan.out.push(out);
         return out;
-      });
+      }
 
-      const end = clock();
-      if (end !== null && end >= 1440) add('warn', null, `Day ${di + 1} runs past midnight`);
-      return { start: firstStart, end, rows };
+      // List them in the order in which they are shown on the page, not in that of the calculation.
+      dayIssues.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      for (const [room, row, level, field, message] of dayIssues) issue(level, field, message, { day: di, room, row });
+
+      const rooms = plans.map((p) => ({ start: p.start, end: clock(p.elapsed), rows: p.out }));
+      const used = rooms.filter((r) => r.rows.length);
+      const end = !used.length ? rooms[0].end : used.some((r) => r.end === null) ? null : Math.max(...used.map((r) => r.end));
+      if (end !== null && end >= 1440) issue('warn', null, `Day ${di + 1} runs past midnight`, { day: di });
+      return { end, rooms, order };
     });
     return { days, issues };
   }
+
+  /** Column B: hundredths of a minute -> minutes, rounded up to the next 5 */
+  const clock = (hundredths) => (hundredths === null ? null : Math.ceil(hundredths / 500) * 5);
 
   function calcActivity({ comp, row, need }) {
     const fallback = row.item === CUSTOM ? null : comp.settings.activity[row.item];
@@ -272,10 +335,10 @@
     };
   }
 
-  function calcEvent({ comp, row, n, prev, need, warn }, event, info) {
+  function calcEvent({ comp, room, row, n, prev, need, warn }, event, info) {
     const s = comp.settings;
     const blind = event.kind === 'blind';
-    const defaults = { format: event.format, extra: comp.extraTime, stages: comp.stages, timers: comp.timers, fixed: comp.fixedSeating };
+    const defaults = { format: event.format, extra: comp.extraTime, stages: room.stages, timers: room.timers, fixed: comp.fixedSeating };
 
     // F, G: later rounds reuse the limits of the previous round unless new ones are entered
     let timeLimit = blind ? null : row.timeLimit;
@@ -300,8 +363,8 @@
     if (n > 1 && competitors === 0) need('competitors', 'nobody is left for this round');
     if (prev && prev.competitors && competitors > prev.competitors) warn('competitors', 'more competitors than in the previous round');
 
-    const stages = row.stages ?? comp.stages;                                        // N
-    const timers = row.timers ?? comp.timers;                                        // O
+    const stages = row.stages ?? room.stages;                                        // N
+    const timers = row.timers ?? room.timers;                                        // O
     const fixed = row.fixed ? row.fixed === 'yes' : comp.fixedSeating;               // P
     const extra = row.extra ?? comp.extraTime;                                       // L
     const format = row.format || event.format;                                       // E
@@ -396,7 +459,7 @@
   }
 
   root.Engine = {
-    EVENTS, ACTIVITIES, CUSTOM, FORMATS, FACTORS, defaultSettings, newRow, newCompetition,
+    EVENTS, ACTIVITIES, CUSTOM, FORMATS, FACTORS, defaultSettings, newRow, newCompetition, roomName,
     serialize, deserialize, compute, parseClock, formatClock, parseLimit, formatLimit,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
