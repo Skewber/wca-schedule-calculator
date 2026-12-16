@@ -1,7 +1,7 @@
 /* The user interface. All calculations are in engine.js, all file formats in exporters.js. */
 (function () {
   'use strict';
-  const E = globalThis.Engine, X = globalThis.Exporters, ICONS = globalThis.EventIcons;
+  const E = globalThis.Engine, X = globalThis.Exporters, ICONS = globalThis.EventIcons, S = globalThis.Share;
   const $ = (id) => document.getElementById(id);
   const DRAFT_KEY = 'wca-schedule-planner-draft';
 
@@ -567,8 +567,10 @@
     }
   }
 
+  const mayDropUnreadable = () => !unreadable.size || confirm(`Some entries cannot be understood and will be left empty:\n\n${[...unreadable.values()].join('\n')}\n\nContinue anyway?`);
+
   async function save(newFile) {
-    if (unreadable.size && !confirm(`Some entries cannot be understood and will be saved as empty:\n\n${[...unreadable.values()].join('\n')}\n\nSave anyway?`)) return;
+    if (!mayDropUnreadable()) return;
     const text = E.serialize(comp);
     const suggestedName = `${safeName()}.schedule.json`;
     if (window.showSaveFilePicker) {
@@ -592,6 +594,53 @@
     savedText = text;
     refresh();
     toast(`${suggestedName} was saved by your browser (usually in the Downloads folder)`);
+  }
+
+  // ---- links ---------------------------------------------------------------------------------------
+
+  // The schedule is in the part after "#", which browsers do not send to the server.
+  const LINK = /^#s=(.+)$/;
+  // A link to a file on this computer would be of no use to others.
+  const SITE = /^https?:$/.test(location.protocol) ? location.origin + location.pathname : 'https://skewber.github.io/wca-schedule-calculator/';
+
+  async function share() {
+    if (!S.supported()) return alert('This browser is too old to create links. Please update it, or save the schedule and send the file.');
+    if (!mayDropUnreadable()) return;
+    let link;
+    try { link = `${SITE}#s=${await S.pack(comp)}`; } catch (e) { return alert(e.message); }
+    $('share-link').value = link;
+    $('share-long').hidden = link.length <= 1900;
+    $('share-copy').textContent = 'Copy link';
+    $('share-dialog').showModal();
+    $('share-link').select();
+  }
+
+  // The link is ready before the click: Safari does not allow waiting between click and copying.
+  async function copyLink() {
+    let copied = true;
+    try { await navigator.clipboard.writeText($('share-link').value); } catch {
+      $('share-link').select();
+      copied = document.execCommand('copy');
+    }
+    $('share-copy').textContent = copied ? 'Copied ✓' : 'Press Ctrl+C to copy';
+  }
+
+  /** Opens the schedule in the address, if there is one */
+  async function openLink() {
+    const m = LINK.exec(location.hash);
+    if (!m) return;
+    // Without it, reloading the page would bring the original back and drop later changes.
+    window.history.replaceState(null, '', location.pathname + location.search);
+    if (!S.supported()) return alert('This browser is too old to open this link. Please update it.');
+    try {
+      const text = E.serialize(E.deserialize(await S.unpack(m[1])));
+      if (text === E.serialize(comp) && !unreadable.size) return;
+      if (isDirty() && !confirm('The link contains a schedule, but you have unsaved changes in your own. Open the one from the link and lose your changes?')) return;
+      load(text, 'Opened from a link', null);
+      toast('Schedule opened from the link. This is your own copy; save it to keep it.');
+    } catch (e) {
+      alert(`The schedule in this link could not be opened.\n\n${e.message}`);
+    }
   }
 
   // ---- export ------------------------------------------------------------------------------------
@@ -639,6 +688,8 @@
   $('undo').addEventListener('click', () => travel(-1));
   $('redo').addEventListener('click', () => travel(1));
   $('export').addEventListener('click', openExport);
+  $('share').addEventListener('click', share);
+  $('share-copy').addEventListener('click', copyLink);
   $('add-day').addEventListener('click', () => { comp.days.push({ rooms: comp.days.at(-1).rooms.map((p) => ({ start: p.start || '09:00', rows: [] })) }); structure(); });
   $('file-input').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); });
 
@@ -663,4 +714,6 @@
     }
   } catch { /* no usable draft */ }
   render();
+  openLink();
+  window.addEventListener('hashchange', openLink); // a link pasted into a tab with the planner
 })();

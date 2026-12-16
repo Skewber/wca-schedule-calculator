@@ -28,6 +28,8 @@ to copy or pass on.
 - **Save** writes a `.schedule.json` file, **Open** loads it again. Chrome and Edge save back into
   the same file; Firefox and Safari save a new copy to the download folder each time.
 - Unsaved work is kept in the browser as a safety net, but only a saved file is permanent.
+- **Share link** creates a link that contains the whole schedule. Whoever opens it gets their own copy
+  to look at or change. The schedule is only in the link itself and is not uploaded anywhere.
 - **Export schedule** writes xlsx, ods, pdf, csv, html or md, or prints.
 
 `examples/` contains the Kubkvarna 2022 example from the spreadsheet.

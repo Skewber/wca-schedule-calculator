@@ -116,7 +116,7 @@ test('saving and loading keeps everything, and foreign files are refused', () =>
   const c = comp([['4x4', { timeLimit: 5, cutoff: 1.5, competitors: 30, extra: -5, fixed: 'yes', format: 'Best of 3', actual: 44, earliest: '10:15' }]], { startDate: '2027-05-01' });
   c.settings.attempt['4x4'] = 3.1;
   assert.deepEqual(E.deserialize(E.serialize(c)), c);
-  assert.throws(() => E.deserialize('{"a":1}'), /not a file saved by/);
+  assert.throws(() => E.deserialize('{"a":1}'), /not made with/);
   assert.throws(() => E.deserialize('PK..'), /damaged/);
 });
 

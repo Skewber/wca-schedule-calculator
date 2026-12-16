@@ -89,11 +89,25 @@
     return JSON.stringify({ format: FILE_FORMAT, version: FILE_VERSION, ...sanitize(comp) }, null, 2);
   }
 
+  /**
+   * The same as serialize(), but as short as possible: without everything that has its standard
+   * value, which deserialize() fills in again. Used for links. Keep in mind when changing a standard
+   * value that existing links will then be read with the new one.
+   */
+  function compact(comp) {
+    const c = sanitize(comp), standard = defaultSettings();
+    const changed = (values, from) => Object.fromEntries(Object.entries(values).filter(([k, v]) => v !== from[k]));
+    const { attempt, activity, ...factors } = c.settings;
+    c.settings = { ...changed(factors, standard), attempt: changed(attempt, standard.attempt), activity: changed(activity, standard.activity) };
+    for (const day of c.days) for (const plan of day.rooms) plan.rows = plan.rows.map((r) => ({ item: r.item, ...changed(r, newRow(r.item)) }));
+    return JSON.stringify({ format: FILE_FORMAT, version: FILE_VERSION, ...c });
+  }
+
   function deserialize(text) {
     let data;
-    try { data = JSON.parse(text); } catch { throw new Error('This file is damaged or is not a schedule file.'); }
-    if (!data || data.format !== FILE_FORMAT) throw new Error('This is not a file saved by the WCA Schedule Planner.');
-    if (!(data.version <= FILE_VERSION)) throw new Error('This file was saved by a newer version of the WCA Schedule Planner.');
+    try { data = JSON.parse(text); } catch { throw new Error('It is damaged or is not a schedule.'); }
+    if (!data || data.format !== FILE_FORMAT) throw new Error('It was not made with the WCA Schedule Planner.');
+    if (!(data.version <= FILE_VERSION)) throw new Error('It was made with a newer version of the WCA Schedule Planner. Reload the page, or get the current version.');
     return sanitize(data);
   }
 
@@ -470,6 +484,6 @@
 
   root.Engine = {
     EVENTS, ACTIVITIES, CUSTOM, FORMATS, FACTORS, defaultSettings, newRow, newCompetition, roomName,
-    serialize, deserialize, compute, parseClock, formatClock, parseLimit, formatLimit,
+    serialize, compact, deserialize, compute, parseClock, formatClock, parseLimit, formatLimit,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

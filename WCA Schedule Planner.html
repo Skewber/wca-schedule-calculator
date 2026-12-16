@@ -158,6 +158,7 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
     <button id="undo" title="Undo">Undo</button>
     <button id="redo" title="Redo">Redo</button>
     <span class="gap"></span>
+    <button id="share" title="Create a link that opens a copy of this schedule">Share link…</button>
     <button id="export" class="primary">Export schedule…</button>
   </div>
   <div id="events" class="events" role="group" aria-label="Events in this competition" hidden></div>
@@ -182,6 +183,20 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
       <span class="gap"></span>
       <button type="button" id="export-cancel">Cancel</button>
       <button value="ok" class="primary" id="export-ok">Export</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="share-dialog">
+  <form method="dialog">
+    <h2>Share link</h2>
+    <p>Whoever opens this link gets their own copy of the schedule as it is now. Your later changes are not included; create a new link for them.</p>
+    <input type="text" id="share-link" readonly aria-label="Link">
+    <p id="share-long" class="muted" hidden>This is a long link. Some chat apps may cut it off; if so, save the schedule and send the file instead.</p>
+    <div class="buttons">
+      <span class="gap"></span>
+      <button type="submit">Close</button>
+      <button type="button" class="primary" id="share-copy">Copy link</button>
     </div>
   </form>
 </dialog>
@@ -282,11 +297,25 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
     return JSON.stringify({ format: FILE_FORMAT, version: FILE_VERSION, ...sanitize(comp) }, null, 2);
   }
 
+  /**
+   * The same as serialize(), but as short as possible: without everything that has its standard
+   * value, which deserialize() fills in again. Used for links. Keep in mind when changing a standard
+   * value that existing links will then be read with the new one.
+   */
+  function compact(comp) {
+    const c = sanitize(comp), standard = defaultSettings();
+    const changed = (values, from) => Object.fromEntries(Object.entries(values).filter(([k, v]) => v !== from[k]));
+    const { attempt, activity, ...factors } = c.settings;
+    c.settings = { ...changed(factors, standard), attempt: changed(attempt, standard.attempt), activity: changed(activity, standard.activity) };
+    for (const day of c.days) for (const plan of day.rooms) plan.rows = plan.rows.map((r) => ({ item: r.item, ...changed(r, newRow(r.item)) }));
+    return JSON.stringify({ format: FILE_FORMAT, version: FILE_VERSION, ...c });
+  }
+
   function deserialize(text) {
     let data;
-    try { data = JSON.parse(text); } catch { throw new Error('This file is damaged or is not a schedule file.'); }
-    if (!data || data.format !== FILE_FORMAT) throw new Error('This is not a file saved by the WCA Schedule Planner.');
-    if (!(data.version <= FILE_VERSION)) throw new Error('This file was saved by a newer version of the WCA Schedule Planner.');
+    try { data = JSON.parse(text); } catch { throw new Error('It is damaged or is not a schedule.'); }
+    if (!data || data.format !== FILE_FORMAT) throw new Error('It was not made with the WCA Schedule Planner.');
+    if (!(data.version <= FILE_VERSION)) throw new Error('It was made with a newer version of the WCA Schedule Planner. Reload the page, or get the current version.');
     return sanitize(data);
   }
 
@@ -663,7 +692,7 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
 
   root.Engine = {
     EVENTS, ACTIVITIES, CUSTOM, FORMATS, FACTORS, defaultSettings, newRow, newCompetition, roomName,
-    serialize, deserialize, compute, parseClock, formatClock, parseLimit, formatLimit,
+    serialize, compact, deserialize, compute, parseClock, formatClock, parseLimit, formatLimit,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 </script>
@@ -1102,10 +1131,61 @@ globalThis.EventIcons = [
 ];
 </script>
 <script>
+/*
+ * Turns a competition into a short text that fits into a link, and back.
+ * Compression is built into browsers (Chrome 80, Firefox 113, Safari 16.4) and Node.
+ */
+(function (root) {
+  'use strict';
+  const E = root.Engine;
+  const LIMIT = 200000; // bytes of unpacked data; many times more than any real competition needs
+
+  const supported = () => typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
+
+  /** Sends bytes through a (de)compression stream, giving up when more than `limit` come out */
+  async function pass(bytes, stream, limit = Infinity) {
+    const reader = new Blob([bytes]).stream().pipeThrough(stream).getReader();
+    const chunks = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > limit) {
+        reader.cancel().catch(() => {});
+        throw new Error('too large');
+      }
+      chunks.push(value);
+    }
+    return new Uint8Array(await new Blob(chunks).arrayBuffer());
+  }
+
+  async function pack(comp) {
+    const bytes = new TextEncoder().encode(E.compact(comp));
+    if (bytes.length > LIMIT) throw new Error('This schedule is too large for a link.');
+    // "deflate" includes a checksum, so a link that was changed or cut off is noticed
+    const packed = await pass(bytes, new CompressionStream('deflate'));
+    return btoa(String.fromCharCode(...packed)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  /** Returns the text of a schedule file, for Engine.deserialize */
+  async function unpack(text) {
+    try {
+      const packed = Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+      return new TextDecoder().decode(await pass(packed, new DecompressionStream('deflate'), LIMIT));
+    } catch {
+      throw new Error('The link is incomplete or damaged. Please ask for it again and make sure that it is copied completely.');
+    }
+  }
+
+  root.Share = { supported, pack, unpack };
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+</script>
+<script>
 /* The user interface. All calculations are in engine.js, all file formats in exporters.js. */
 (function () {
   'use strict';
-  const E = globalThis.Engine, X = globalThis.Exporters, ICONS = globalThis.EventIcons;
+  const E = globalThis.Engine, X = globalThis.Exporters, ICONS = globalThis.EventIcons, S = globalThis.Share;
   const $ = (id) => document.getElementById(id);
   const DRAFT_KEY = 'wca-schedule-planner-draft';
 
@@ -1671,8 +1751,10 @@ globalThis.EventIcons = [
     }
   }
 
+  const mayDropUnreadable = () => !unreadable.size || confirm(`Some entries cannot be understood and will be left empty:\n\n${[...unreadable.values()].join('\n')}\n\nContinue anyway?`);
+
   async function save(newFile) {
-    if (unreadable.size && !confirm(`Some entries cannot be understood and will be saved as empty:\n\n${[...unreadable.values()].join('\n')}\n\nSave anyway?`)) return;
+    if (!mayDropUnreadable()) return;
     const text = E.serialize(comp);
     const suggestedName = `${safeName()}.schedule.json`;
     if (window.showSaveFilePicker) {
@@ -1696,6 +1778,53 @@ globalThis.EventIcons = [
     savedText = text;
     refresh();
     toast(`${suggestedName} was saved by your browser (usually in the Downloads folder)`);
+  }
+
+  // ---- links ---------------------------------------------------------------------------------------
+
+  // The schedule is in the part after "#", which browsers do not send to the server.
+  const LINK = /^#s=(.+)$/;
+  // A link to a file on this computer would be of no use to others.
+  const SITE = /^https?:$/.test(location.protocol) ? location.origin + location.pathname : 'https://skewber.github.io/wca-schedule-calculator/';
+
+  async function share() {
+    if (!S.supported()) return alert('This browser is too old to create links. Please update it, or save the schedule and send the file.');
+    if (!mayDropUnreadable()) return;
+    let link;
+    try { link = `${SITE}#s=${await S.pack(comp)}`; } catch (e) { return alert(e.message); }
+    $('share-link').value = link;
+    $('share-long').hidden = link.length <= 1900;
+    $('share-copy').textContent = 'Copy link';
+    $('share-dialog').showModal();
+    $('share-link').select();
+  }
+
+  // The link is ready before the click: Safari does not allow waiting between click and copying.
+  async function copyLink() {
+    let copied = true;
+    try { await navigator.clipboard.writeText($('share-link').value); } catch {
+      $('share-link').select();
+      copied = document.execCommand('copy');
+    }
+    $('share-copy').textContent = copied ? 'Copied ✓' : 'Press Ctrl+C to copy';
+  }
+
+  /** Opens the schedule in the address, if there is one */
+  async function openLink() {
+    const m = LINK.exec(location.hash);
+    if (!m) return;
+    // Without it, reloading the page would bring the original back and drop later changes.
+    window.history.replaceState(null, '', location.pathname + location.search);
+    if (!S.supported()) return alert('This browser is too old to open this link. Please update it.');
+    try {
+      const text = E.serialize(E.deserialize(await S.unpack(m[1])));
+      if (text === E.serialize(comp) && !unreadable.size) return;
+      if (isDirty() && !confirm('The link contains a schedule, but you have unsaved changes in your own. Open the one from the link and lose your changes?')) return;
+      load(text, 'Opened from a link', null);
+      toast('Schedule opened from the link. This is your own copy; save it to keep it.');
+    } catch (e) {
+      alert(`The schedule in this link could not be opened.\n\n${e.message}`);
+    }
   }
 
   // ---- export ------------------------------------------------------------------------------------
@@ -1743,6 +1872,8 @@ globalThis.EventIcons = [
   $('undo').addEventListener('click', () => travel(-1));
   $('redo').addEventListener('click', () => travel(1));
   $('export').addEventListener('click', openExport);
+  $('share').addEventListener('click', share);
+  $('share-copy').addEventListener('click', copyLink);
   $('add-day').addEventListener('click', () => { comp.days.push({ rooms: comp.days.at(-1).rooms.map((p) => ({ start: p.start || '09:00', rows: [] })) }); structure(); });
   $('file-input').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); });
 
@@ -1767,6 +1898,8 @@ globalThis.EventIcons = [
     }
   } catch { /* no usable draft */ }
   render();
+  openLink();
+  window.addEventListener('hashchange', openLink); // a link pasted into a tab with the planner
 })();
 </script>
 </body>

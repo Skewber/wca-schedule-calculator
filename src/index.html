@@ -19,6 +19,7 @@
     <button id="undo" title="Undo">Undo</button>
     <button id="redo" title="Redo">Redo</button>
     <span class="gap"></span>
+    <button id="share" title="Create a link that opens a copy of this schedule">Share link…</button>
     <button id="export" class="primary">Export schedule…</button>
   </div>
   <div id="events" class="events" role="group" aria-label="Events in this competition" hidden></div>
@@ -47,6 +48,20 @@
   </form>
 </dialog>
 
+<dialog id="share-dialog">
+  <form method="dialog">
+    <h2>Share link</h2>
+    <p>Whoever opens this link gets their own copy of the schedule as it is now. Your later changes are not included; create a new link for them.</p>
+    <input type="text" id="share-link" readonly aria-label="Link">
+    <p id="share-long" class="muted" hidden>This is a long link. Some chat apps may cut it off; if so, save the schedule and send the file instead.</p>
+    <div class="buttons">
+      <span class="gap"></span>
+      <button type="submit">Close</button>
+      <button type="button" class="primary" id="share-copy">Copy link</button>
+    </div>
+  </form>
+</dialog>
+
 <input type="file" id="file-input" accept=".json,application/json" hidden>
 <div id="toast" role="status"></div>
 <div id="print-area"></div>
@@ -54,6 +69,7 @@
 <script src="engine.js"></script>
 <script src="exporters.js"></script>
 <script src="icons.js"></script>
+<script src="share.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
