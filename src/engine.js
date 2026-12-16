@@ -16,24 +16,24 @@
   const EVENTS = {
     '2x2': { ids: ['222'], kind: 'normal', format: 'Avg of 5', attempt: 1.625 },
     '3x3': { ids: ['333'], kind: 'normal', format: 'Avg of 5', attempt: 2.375 },
-    '4x4': { ids: ['444'], kind: 'normal', format: 'Avg of 5', attempt: 3.5, cutoff: true },
-    '5x5': { ids: ['555'], kind: 'normal', format: 'Avg of 5', attempt: 5, cutoff: true, hardFinal: true },
-    '6x6': { ids: ['666'], kind: 'normal', format: 'Mean of 3', attempt: 7.5, cutoff: true, hardFinal: true },
-    '7x7': { ids: ['777'], kind: 'normal', format: 'Mean of 3', attempt: 10, cutoff: true, hardFinal: true },
-    '3x3 OH': { ids: ['333oh'], kind: 'normal', format: 'Avg of 5', attempt: 2.5, cutoff: true },
+    '4x4': { ids: ['444'], kind: 'normal', format: 'Avg of 5', attempt: 3.5 },
+    '5x5': { ids: ['555'], kind: 'normal', format: 'Avg of 5', attempt: 5, hardFinal: true },
+    '6x6': { ids: ['666'], kind: 'normal', format: 'Mean of 3', attempt: 7.5, hardFinal: true },
+    '7x7': { ids: ['777'], kind: 'normal', format: 'Mean of 3', attempt: 10, hardFinal: true },
+    '3x3 OH': { ids: ['333oh'], kind: 'normal', format: 'Avg of 5', attempt: 2.5 },
     '3x3 BLD': { ids: ['333bf'], kind: 'blind', format: 'Best of 3' },
     '3x3 FMC': { ids: ['333fm'], kind: 'attempt', format: 'Mean of 3', attempt: 70, limitText: '60:00' },
-    'Megaminx': { ids: ['minx'], kind: 'normal', format: 'Avg of 5', attempt: 4.5, cutoff: true, hardFinal: true },
+    'Megaminx': { ids: ['minx'], kind: 'normal', format: 'Avg of 5', attempt: 4.5, hardFinal: true },
     'Pyraminx': { ids: ['pyram'], kind: 'normal', format: 'Avg of 5', attempt: 2 },
-    'Square-1': { ids: ['sq1'], kind: 'normal', format: 'Avg of 5', attempt: 3.25, cutoff: true, hardFinal: true },
-    'Clock': { ids: ['clock'], kind: 'normal', format: 'Avg of 5', attempt: 3.75, cutoff: true, hardFinal: true },
+    'Square-1': { ids: ['sq1'], kind: 'normal', format: 'Avg of 5', attempt: 3.25, hardFinal: true },
+    'Clock': { ids: ['clock'], kind: 'normal', format: 'Avg of 5', attempt: 3.75, hardFinal: true },
     'Skewb': { ids: ['skewb'], kind: 'normal', format: 'Avg of 5', attempt: 2 },
     '4x4 BLD': { ids: ['444bf'], kind: 'blind', format: 'Best of 3', long: true },
     '5x5 BLD': { ids: ['555bf'], kind: 'blind', format: 'Best of 3', long: true },
     '3x3 MBLD': { ids: ['333mbf'], kind: 'attempt', format: 'Best of 3', attempt: 75, limitText: '10 min/cube, max 60 min' },
     // Official from 2027-01-02 and not in the spreadsheet: the attempt time is an estimate
-    'FTO': { ids: ['fto'], kind: 'normal', format: 'Avg of 5', attempt: 4, cutoff: true, hardFinal: true },
-    '6x6 / 7x7': { ids: ['666', '777'], kind: 'normal', format: 'Mean of 3', attempt: 8.75, cutoff: true, hardFinal: true, double: true },
+    'FTO': { ids: ['fto'], kind: 'normal', format: 'Avg of 5', attempt: 4, hardFinal: true },
+    '6x6 / 7x7': { ids: ['666', '777'], kind: 'normal', format: 'Mean of 3', attempt: 8.75, hardFinal: true, double: true },
     '4x4 / 5x5 BLD': { ids: ['444bf', '555bf'], kind: 'blind', format: 'Best of 3', long: true, double: true },
   };
 
@@ -64,7 +64,7 @@
   }
 
   function newRow(item) {
-    const row = { item, title: '', noCutoff: false, format: '', fixed: '', earliest: null };
+    const row = { item, title: '', format: '', fixed: '', earliest: null };
     for (const f of ROW_NUMBERS) row[f] = null;
     return row;
   }
@@ -136,12 +136,12 @@
       rows: (Array.isArray(plan && plan.rows) ? plan.rows : []).filter((r) => r && isItem(r.item)).map((r) => {
         const row = newRow(r.item);
         row.title = str(r.title);
-        row.noCutoff = r.noCutoff === true;
         row.format = FORMATS.includes(r.format) ? r.format : '';
         row.fixed = r.fixed === 'yes' || r.fixed === 'no' ? r.fixed : '';
         row.earliest = parseClock(r.earliest) === null ? null : r.earliest;
         for (const f of ROW_NUMBERS) row[f] = num(r[f], f === 'extra' ? -Infinity : 0);
         for (const f of ['groups', 'stages', 'timers', 'competitors']) row[f] = count(row[f]);
+        if (r.noCutoff === true) row.cutoff = null; // older files had a separate "none"
         return row;
       }),
     };
@@ -163,11 +163,18 @@
     return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
   }
 
-  /** '2:30', '2.5' and '2,5' all mean two and a half minutes. NaN if unreadable. */
+  /**
+   * Reads a limit and returns minutes, or NaN if unreadable. Without a colon the last two digits
+   * are seconds, as in other WCA tools: 15 -> 0:15, 230 -> 2:30, 1500 -> 15:00.
+   * Also understood: 2:30, 1:00:00, '15 min', '2m 30s', '1h'.
+   */
   function parseLimit(text) {
-    const t = text.trim().replace(',', '.');
-    const m = /^(\d+):([0-5]?\d(?:\.\d+)?)$/.exec(t);
-    const v = m ? +m[1] + +m[2] / 60 : /^(\d+\.?\d*|\.\d+)$/.test(t) ? +t : NaN;
+    const t = text.trim().toLowerCase();
+    let m, v = NaN;
+    if (/^\d{1,2}$/.test(t)) v = +t / 60;
+    else if ((m = /^(\d+)([0-5]\d)$/.exec(t))) v = +m[1] + +m[2] / 60;
+    else if ((m = /^(?:(\d+):(?=\d\d:))?(\d+):([0-5]?\d(?:\.\d+)?)$/.exec(t)) && (!m[1] || +m[2] < 60)) v = +(m[1] || 0) * 60 + +m[2] + +m[3] / 60;
+    else if ((m = /^(?:(\d+)\s*h)?\s*(?:(\d+)\s*m(?:in)?)?\s*(?:(\d+)\s*s(?:ec)?)?$/.exec(t))) v = +(m[1] || 0) * 60 + +(m[2] || 0) + +(m[3] || 0) / 60;
     return v > 0 ? v : NaN;
   }
 
@@ -350,10 +357,10 @@
     if (blind && cumulative === null) need('cumulative', 'cumulative time limit is missing');
     if (!blind && timeLimit === null && cumulative === null) need('timeLimit', 'time limit (or cumulative time limit) is missing');
 
-    // H
-    const cutoff = blind || row.noCutoff ? null : row.cutoff;
-    const cutoffRequired = !!event.cutoff && n === 1 && cumulative === null && !row.noCutoff;
-    if (cutoffRequired && cutoff === null) need('cutoff', 'cutoff is missing (or tick "none")');
+    // H: also taken from the previous round; 0 stands for "none"
+    if (!blind && prev && prev.cutoff !== null) defaults.cutoff = prev.cutoff;
+    const ownCutoff = !blind && row.cutoff !== null;
+    const cutoff = (ownCutoff ? row.cutoff : defaults.cutoff) || null;
 
     // I: the unrounded number is passed on, so round 3 is based on 75% of 75% as in the sheet
     if (prev && prev.competitorsExact) defaults.competitors = floor(prev.competitorsExact * s.advance);
@@ -374,7 +381,10 @@
     const limited = !blind && (cutoff !== null || cumulative !== null);
     let makesCutoff = competitors;
     if (limited && competitors !== null) {
-      defaults.makesCutoff = round(competitors * (cutoff !== null ? s.makesCutoff : s.makesCumulative));
+      // People who advanced have shown that they can make the cutoff of the previous round, so a
+      // cutoff that is only carried over does not change the calculation.
+      const share = ownCutoff && cutoff !== null ? s.makesCutoff : cumulative !== null ? s.makesCumulative : 1;
+      defaults.makesCutoff = round(competitors * share);
       makesCutoff = row.makesCutoff ?? defaults.makesCutoff;
       if (makesCutoff > competitors) {
         warn('makesCutoff', 'more people make the cutoff than there are competitors');
@@ -402,7 +412,7 @@
     }
 
     const out = {
-      format, timeLimit, cumulative, cutoff, cutoffRequired, competitors, competitorsExact, limited, makesCutoff,
+      format, timeLimit, cumulative, cutoff, competitors, competitorsExact, limited, makesCutoff,
       stages, timers, fixed, extra, attemptTime, minAttempts, maxAttempts, defaults, duration: null,
     };
     if (competitors === null || !timers || !stages || attemptTime === null) {
@@ -426,7 +436,7 @@
       ? Math.min(perGroup, timers)
       : Math.max(1, Math.min(timers, perGroup, round(perGroup * 2 / 3 + (attemptTime - 1.625) / 2)));
 
-    if (competitors === 0 || (!blind && timeLimit === null && cumulative === null) || (cutoffRequired && cutoff === null)) return out;
+    if (competitors === 0 || (!blind && timeLimit === null && cumulative === null)) return out;
 
     // K
     const changes = groups * s.groupChange + groups * s.extraStageChange * (stages - 1);

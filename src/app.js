@@ -68,10 +68,11 @@
     whole0: { parse: (t) => { const n = number(t); return Number.isInteger(n) && n >= 0 && n < 1e5 ? n : NaN; }, show: trim, error: 'must be a whole number' },
     minutes: { parse: (t) => { const n = number(t); return n > 0 && n < 1e4 ? n : NaN; }, show: (n) => trim(n, 4), error: 'must be a number of minutes' },
     signed: { parse: (t) => { const n = number(t); return Math.abs(n) < 1e4 ? n : NaN; }, show: trim, error: 'must be a number of minutes (may be negative)' },
-    limit: { parse: E.parseLimit, show: E.formatLimit, error: 'must be a time such as 2:30 or 2.5 (minutes)' },
+    limit: { parse: E.parseLimit, show: E.formatLimit, error: 'must be a time such as 2:30 or 230 (2 min 30 s)' },
+    cutoff: { parse: (t) => (/^(0+|none|no|-)$/i.test(t) ? 0 : E.parseLimit(t)), show: (v) => (v === 0 ? 'none' : E.formatLimit(v)), error: 'must be a time such as 1:30 or 130 (1 min 30 s), or 0 for none' },
     factor: { parse: (t) => { const n = number(t); return n >= 0 && n < 1e4 ? n : NaN; }, show: (n) => trim(n, 4), error: 'must be a number' },
     percent: { parse: (t) => { const n = number(t.replace(/\s*%$/, '')); return n >= 0 && n <= 1000 ? n / 100 : NaN; }, show: (n) => trim(n * 100), error: 'must be a percentage' },
-    clock: { parse: (t) => (E.parseClock(t) === null ? NaN : t.padStart(5, '0')), show: (t) => t, error: 'must be a time of day such as 13:30' },
+    clock: { parse: (t) => { const c = t.replace(/^(\d{1,2})(\d\d)$/, '$1:$2'); return E.parseClock(c) === null ? NaN : c.padStart(5, '0'); }, show: (t) => t, error: 'must be a time of day such as 13:30' },
     text: { parse: (t) => t, show: (t) => t },
   };
 
@@ -82,7 +83,7 @@
   function input(target, field, kind, { key, label, placeholder = '', fallback = null, title = '' } = {}) {
     const k = KINDS[kind];
     const el = h('input', { type: 'text', title, autocomplete: 'off', 'aria-label': label, data: { key } });
-    if (!['text', 'limit', 'clock'].includes(kind)) el.inputMode = 'decimal';
+    if (!['text', 'limit', 'cutoff', 'clock'].includes(kind)) el.inputMode = 'decimal';
     const show = () => { el.value = target[field] === null ? '' : k.show(target[field]); };
     show();
     el.addEventListener('input', () => {
@@ -179,9 +180,9 @@
   }
 
   const HEADINGS = [['', ''], ['Time', ''], ['Event / activity', ''], ['Round', ''],
-    ['Time limit', 'Minutes and seconds (2:30) or decimal minutes (2.5). Later rounds reuse the limit of the round before.'],
-    ['Cumulative', 'Cumulative time limit over all attempts. For blindfolded events the duration is calculated from it, so it is always needed there.'],
-    ['Cutoff', 'Needed for the first round of most events; tick “none” to hold the round without a cutoff.'],
+    ['Time limit', '230 or 2:30 for 2 min 30 s, 1500 for 15 min. Later rounds reuse the limit of the round before.'],
+    ['Cumulative', 'Cumulative time limit over all attempts, 6000 or 60:00 for 60 min. For blindfolded events the duration is calculated from it, so it is always needed there.'],
+    ['Cutoff', '130 or 1:30 for 1 min 30 s. Later rounds reuse the cutoff of the round before; enter 0 for a round without one.'],
     ['Competitors', 'Expected number. Later rounds suggest 75% of the round before.'],
     ['Minutes', 'Calculated duration. For activities you can enter it yourself.'], ['Groups', ''], ['', '']];
 
@@ -292,7 +293,7 @@
         const blind = event.kind === 'blind';
         cells.push(blind ? na() : input(row, 'timeLimit', 'limit', { key: key('timeLimit'), label: 'Time limit', placeholder: def('timeLimit', E.formatLimit) }));
         cells.push(input(row, 'cumulative', 'limit', { key: key('cumulative'), label: 'Cumulative time limit', placeholder: def('cumulative', E.formatLimit) }));
-        cells.push(blind ? na() : cutoffCell(row, key, out));
+        cells.push(blind ? na() : input(row, 'cutoff', 'cutoff', { key: key('cutoff'), label: 'Cutoff', placeholder: () => def('cutoff', E.formatLimit)() || 'none' }));
         cells.push(input(row, 'competitors', 'count', { key: key('competitors'), label: 'Competitors', placeholder: def('competitors') }));
       }
       cells.push(output(() => (out().duration === null ? '?' : trim(out().duration, 1)), 'out num'));
@@ -326,23 +327,6 @@
     return el;
   }
 
-  function cutoffCell(row, key, out) {
-    const text = input(row, 'cutoff', 'limit', { key: key('cutoff'), label: 'Cutoff' });
-    const none = h('input', { type: 'checkbox', checked: row.noCutoff, data: { key: key('noCutoff') } });
-    none.addEventListener('change', () => {
-      row.noCutoff = none.checked;
-      if (none.checked) { row.cutoff = null; text.value = ''; unreadable.delete(key('cutoff')); }
-      snapshot();
-      refresh();
-    });
-    const label = h('label', { title: 'Hold this round without a cutoff' }, none, 'none');
-    bindings.push(() => {
-      text.disabled = row.noCutoff;
-      label.hidden = !out().cutoffRequired && !row.noCutoff || row.cutoff !== null;
-    });
-    return h('span', { class: 'cutoff' }, text, label);
-  }
-
   function renderDetails(row, event, key, out, def) {
     const opt = (f, kind, label, title) => field(label, input(row, f, kind, { key: key(f), label, placeholder: def(f) }), { title });
     const calc = (label, get, title = '') => {
@@ -353,7 +337,7 @@
     const earliest = opt('earliest', 'clock', 'Not before (time of day)', 'The earliest start, e.g. 13:30. If everything before it ends sooner, the room stays empty until then.');
     if (!event) return h('div', { class: 'details' }, earliest);
     const normal = event.kind === 'normal', seated = event.kind !== 'attempt';
-    const makes = normal ? opt('makesCutoff', 'whole0', 'Make cutoff / cumulative', 'How many are expected to do all attempts. Suggested: 80% with a cutoff, 90% with a cumulative limit.') : null;
+    const makes = normal ? opt('makesCutoff', 'whole0', 'Make cutoff / cumulative', 'How many are expected to do all attempts. Suggested: 80% with a cutoff, 90% with a cumulative limit, everybody if the cutoff is only carried over from the previous round.') : null;
     if (makes) bindings.push(() => { makes.hidden = !out().limited; });
     return h('div', { class: 'details' },
       h('h3', {}, 'Fine tuning (empty = automatic value)'),

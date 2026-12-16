@@ -90,8 +90,6 @@ input::placeholder { color: var(--muted); opacity: .85; }
 .out { font-variant-numeric: tabular-nums; }
 .na { color: var(--muted); text-align: center; }
 .wide-cell { grid-column: span 5; }
-.cutoff { display: flex; gap: 7px; align-items: center; }
-.cutoff label { display: flex; gap: 4px; align-items: center; font-size: 12.5px; white-space: nowrap; }
 .row-buttons { display: flex; justify-content: flex-end; }
 .details { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 14px; padding: 6px 14px 14px 42px; }
 .details .calc { display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; }

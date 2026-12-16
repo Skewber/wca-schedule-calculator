@@ -98,8 +98,6 @@ input::placeholder { color: var(--muted); opacity: .85; }
 .out { font-variant-numeric: tabular-nums; }
 .na { color: var(--muted); text-align: center; }
 .wide-cell { grid-column: span 5; }
-.cutoff { display: flex; gap: 7px; align-items: center; }
-.cutoff label { display: flex; gap: 4px; align-items: center; font-size: 12.5px; white-space: nowrap; }
 .row-buttons { display: flex; justify-content: flex-end; }
 .details { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 14px; padding: 6px 14px 14px 42px; }
 .details .calc { display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; }
@@ -211,24 +209,24 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
   const EVENTS = {
     '2x2': { ids: ['222'], kind: 'normal', format: 'Avg of 5', attempt: 1.625 },
     '3x3': { ids: ['333'], kind: 'normal', format: 'Avg of 5', attempt: 2.375 },
-    '4x4': { ids: ['444'], kind: 'normal', format: 'Avg of 5', attempt: 3.5, cutoff: true },
-    '5x5': { ids: ['555'], kind: 'normal', format: 'Avg of 5', attempt: 5, cutoff: true, hardFinal: true },
-    '6x6': { ids: ['666'], kind: 'normal', format: 'Mean of 3', attempt: 7.5, cutoff: true, hardFinal: true },
-    '7x7': { ids: ['777'], kind: 'normal', format: 'Mean of 3', attempt: 10, cutoff: true, hardFinal: true },
-    '3x3 OH': { ids: ['333oh'], kind: 'normal', format: 'Avg of 5', attempt: 2.5, cutoff: true },
+    '4x4': { ids: ['444'], kind: 'normal', format: 'Avg of 5', attempt: 3.5 },
+    '5x5': { ids: ['555'], kind: 'normal', format: 'Avg of 5', attempt: 5, hardFinal: true },
+    '6x6': { ids: ['666'], kind: 'normal', format: 'Mean of 3', attempt: 7.5, hardFinal: true },
+    '7x7': { ids: ['777'], kind: 'normal', format: 'Mean of 3', attempt: 10, hardFinal: true },
+    '3x3 OH': { ids: ['333oh'], kind: 'normal', format: 'Avg of 5', attempt: 2.5 },
     '3x3 BLD': { ids: ['333bf'], kind: 'blind', format: 'Best of 3' },
     '3x3 FMC': { ids: ['333fm'], kind: 'attempt', format: 'Mean of 3', attempt: 70, limitText: '60:00' },
-    'Megaminx': { ids: ['minx'], kind: 'normal', format: 'Avg of 5', attempt: 4.5, cutoff: true, hardFinal: true },
+    'Megaminx': { ids: ['minx'], kind: 'normal', format: 'Avg of 5', attempt: 4.5, hardFinal: true },
     'Pyraminx': { ids: ['pyram'], kind: 'normal', format: 'Avg of 5', attempt: 2 },
-    'Square-1': { ids: ['sq1'], kind: 'normal', format: 'Avg of 5', attempt: 3.25, cutoff: true, hardFinal: true },
-    'Clock': { ids: ['clock'], kind: 'normal', format: 'Avg of 5', attempt: 3.75, cutoff: true, hardFinal: true },
+    'Square-1': { ids: ['sq1'], kind: 'normal', format: 'Avg of 5', attempt: 3.25, hardFinal: true },
+    'Clock': { ids: ['clock'], kind: 'normal', format: 'Avg of 5', attempt: 3.75, hardFinal: true },
     'Skewb': { ids: ['skewb'], kind: 'normal', format: 'Avg of 5', attempt: 2 },
     '4x4 BLD': { ids: ['444bf'], kind: 'blind', format: 'Best of 3', long: true },
     '5x5 BLD': { ids: ['555bf'], kind: 'blind', format: 'Best of 3', long: true },
     '3x3 MBLD': { ids: ['333mbf'], kind: 'attempt', format: 'Best of 3', attempt: 75, limitText: '10 min/cube, max 60 min' },
     // Official from 2027-01-02 and not in the spreadsheet: the attempt time is an estimate
-    'FTO': { ids: ['fto'], kind: 'normal', format: 'Avg of 5', attempt: 4, cutoff: true, hardFinal: true },
-    '6x6 / 7x7': { ids: ['666', '777'], kind: 'normal', format: 'Mean of 3', attempt: 8.75, cutoff: true, hardFinal: true, double: true },
+    'FTO': { ids: ['fto'], kind: 'normal', format: 'Avg of 5', attempt: 4, hardFinal: true },
+    '6x6 / 7x7': { ids: ['666', '777'], kind: 'normal', format: 'Mean of 3', attempt: 8.75, hardFinal: true, double: true },
     '4x4 / 5x5 BLD': { ids: ['444bf', '555bf'], kind: 'blind', format: 'Best of 3', long: true, double: true },
   };
 
@@ -259,7 +257,7 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
   }
 
   function newRow(item) {
-    const row = { item, title: '', noCutoff: false, format: '', fixed: '', earliest: null };
+    const row = { item, title: '', format: '', fixed: '', earliest: null };
     for (const f of ROW_NUMBERS) row[f] = null;
     return row;
   }
@@ -331,12 +329,12 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
       rows: (Array.isArray(plan && plan.rows) ? plan.rows : []).filter((r) => r && isItem(r.item)).map((r) => {
         const row = newRow(r.item);
         row.title = str(r.title);
-        row.noCutoff = r.noCutoff === true;
         row.format = FORMATS.includes(r.format) ? r.format : '';
         row.fixed = r.fixed === 'yes' || r.fixed === 'no' ? r.fixed : '';
         row.earliest = parseClock(r.earliest) === null ? null : r.earliest;
         for (const f of ROW_NUMBERS) row[f] = num(r[f], f === 'extra' ? -Infinity : 0);
         for (const f of ['groups', 'stages', 'timers', 'competitors']) row[f] = count(row[f]);
+        if (r.noCutoff === true) row.cutoff = null; // older files had a separate "none"
         return row;
       }),
     };
@@ -358,11 +356,18 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
     return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
   }
 
-  /** '2:30', '2.5' and '2,5' all mean two and a half minutes. NaN if unreadable. */
+  /**
+   * Reads a limit and returns minutes, or NaN if unreadable. Without a colon the last two digits
+   * are seconds, as in other WCA tools: 15 -> 0:15, 230 -> 2:30, 1500 -> 15:00.
+   * Also understood: 2:30, 1:00:00, '15 min', '2m 30s', '1h'.
+   */
   function parseLimit(text) {
-    const t = text.trim().replace(',', '.');
-    const m = /^(\d+):([0-5]?\d(?:\.\d+)?)$/.exec(t);
-    const v = m ? +m[1] + +m[2] / 60 : /^(\d+\.?\d*|\.\d+)$/.test(t) ? +t : NaN;
+    const t = text.trim().toLowerCase();
+    let m, v = NaN;
+    if (/^\d{1,2}$/.test(t)) v = +t / 60;
+    else if ((m = /^(\d+)([0-5]\d)$/.exec(t))) v = +m[1] + +m[2] / 60;
+    else if ((m = /^(?:(\d+):(?=\d\d:))?(\d+):([0-5]?\d(?:\.\d+)?)$/.exec(t)) && (!m[1] || +m[2] < 60)) v = +(m[1] || 0) * 60 + +m[2] + +m[3] / 60;
+    else if ((m = /^(?:(\d+)\s*h)?\s*(?:(\d+)\s*m(?:in)?)?\s*(?:(\d+)\s*s(?:ec)?)?$/.exec(t))) v = +(m[1] || 0) * 60 + +(m[2] || 0) + +(m[3] || 0) / 60;
     return v > 0 ? v : NaN;
   }
 
@@ -545,10 +550,10 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
     if (blind && cumulative === null) need('cumulative', 'cumulative time limit is missing');
     if (!blind && timeLimit === null && cumulative === null) need('timeLimit', 'time limit (or cumulative time limit) is missing');
 
-    // H
-    const cutoff = blind || row.noCutoff ? null : row.cutoff;
-    const cutoffRequired = !!event.cutoff && n === 1 && cumulative === null && !row.noCutoff;
-    if (cutoffRequired && cutoff === null) need('cutoff', 'cutoff is missing (or tick "none")');
+    // H: also taken from the previous round; 0 stands for "none"
+    if (!blind && prev && prev.cutoff !== null) defaults.cutoff = prev.cutoff;
+    const ownCutoff = !blind && row.cutoff !== null;
+    const cutoff = (ownCutoff ? row.cutoff : defaults.cutoff) || null;
 
     // I: the unrounded number is passed on, so round 3 is based on 75% of 75% as in the sheet
     if (prev && prev.competitorsExact) defaults.competitors = floor(prev.competitorsExact * s.advance);
@@ -569,7 +574,10 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
     const limited = !blind && (cutoff !== null || cumulative !== null);
     let makesCutoff = competitors;
     if (limited && competitors !== null) {
-      defaults.makesCutoff = round(competitors * (cutoff !== null ? s.makesCutoff : s.makesCumulative));
+      // People who advanced have shown that they can make the cutoff of the previous round, so a
+      // cutoff that is only carried over does not change the calculation.
+      const share = ownCutoff && cutoff !== null ? s.makesCutoff : cumulative !== null ? s.makesCumulative : 1;
+      defaults.makesCutoff = round(competitors * share);
       makesCutoff = row.makesCutoff ?? defaults.makesCutoff;
       if (makesCutoff > competitors) {
         warn('makesCutoff', 'more people make the cutoff than there are competitors');
@@ -597,7 +605,7 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
     }
 
     const out = {
-      format, timeLimit, cumulative, cutoff, cutoffRequired, competitors, competitorsExact, limited, makesCutoff,
+      format, timeLimit, cumulative, cutoff, competitors, competitorsExact, limited, makesCutoff,
       stages, timers, fixed, extra, attemptTime, minAttempts, maxAttempts, defaults, duration: null,
     };
     if (competitors === null || !timers || !stages || attemptTime === null) {
@@ -621,7 +629,7 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
       ? Math.min(perGroup, timers)
       : Math.max(1, Math.min(timers, perGroup, round(perGroup * 2 / 3 + (attemptTime - 1.625) / 2)));
 
-    if (competitors === 0 || (!blind && timeLimit === null && cumulative === null) || (cutoffRequired && cutoff === null)) return out;
+    if (competitors === 0 || (!blind && timeLimit === null && cumulative === null)) return out;
 
     // K
     const changes = groups * s.groupChange + groups * s.extraStageChange * (stages - 1);
@@ -1164,10 +1172,11 @@ globalThis.EventIcons = [
     whole0: { parse: (t) => { const n = number(t); return Number.isInteger(n) && n >= 0 && n < 1e5 ? n : NaN; }, show: trim, error: 'must be a whole number' },
     minutes: { parse: (t) => { const n = number(t); return n > 0 && n < 1e4 ? n : NaN; }, show: (n) => trim(n, 4), error: 'must be a number of minutes' },
     signed: { parse: (t) => { const n = number(t); return Math.abs(n) < 1e4 ? n : NaN; }, show: trim, error: 'must be a number of minutes (may be negative)' },
-    limit: { parse: E.parseLimit, show: E.formatLimit, error: 'must be a time such as 2:30 or 2.5 (minutes)' },
+    limit: { parse: E.parseLimit, show: E.formatLimit, error: 'must be a time such as 2:30 or 230 (2 min 30 s)' },
+    cutoff: { parse: (t) => (/^(0+|none|no|-)$/i.test(t) ? 0 : E.parseLimit(t)), show: (v) => (v === 0 ? 'none' : E.formatLimit(v)), error: 'must be a time such as 1:30 or 130 (1 min 30 s), or 0 for none' },
     factor: { parse: (t) => { const n = number(t); return n >= 0 && n < 1e4 ? n : NaN; }, show: (n) => trim(n, 4), error: 'must be a number' },
     percent: { parse: (t) => { const n = number(t.replace(/\s*%$/, '')); return n >= 0 && n <= 1000 ? n / 100 : NaN; }, show: (n) => trim(n * 100), error: 'must be a percentage' },
-    clock: { parse: (t) => (E.parseClock(t) === null ? NaN : t.padStart(5, '0')), show: (t) => t, error: 'must be a time of day such as 13:30' },
+    clock: { parse: (t) => { const c = t.replace(/^(\d{1,2})(\d\d)$/, '$1:$2'); return E.parseClock(c) === null ? NaN : c.padStart(5, '0'); }, show: (t) => t, error: 'must be a time of day such as 13:30' },
     text: { parse: (t) => t, show: (t) => t },
   };
 
@@ -1178,7 +1187,7 @@ globalThis.EventIcons = [
   function input(target, field, kind, { key, label, placeholder = '', fallback = null, title = '' } = {}) {
     const k = KINDS[kind];
     const el = h('input', { type: 'text', title, autocomplete: 'off', 'aria-label': label, data: { key } });
-    if (!['text', 'limit', 'clock'].includes(kind)) el.inputMode = 'decimal';
+    if (!['text', 'limit', 'cutoff', 'clock'].includes(kind)) el.inputMode = 'decimal';
     const show = () => { el.value = target[field] === null ? '' : k.show(target[field]); };
     show();
     el.addEventListener('input', () => {
@@ -1275,9 +1284,9 @@ globalThis.EventIcons = [
   }
 
   const HEADINGS = [['', ''], ['Time', ''], ['Event / activity', ''], ['Round', ''],
-    ['Time limit', 'Minutes and seconds (2:30) or decimal minutes (2.5). Later rounds reuse the limit of the round before.'],
-    ['Cumulative', 'Cumulative time limit over all attempts. For blindfolded events the duration is calculated from it, so it is always needed there.'],
-    ['Cutoff', 'Needed for the first round of most events; tick “none” to hold the round without a cutoff.'],
+    ['Time limit', '230 or 2:30 for 2 min 30 s, 1500 for 15 min. Later rounds reuse the limit of the round before.'],
+    ['Cumulative', 'Cumulative time limit over all attempts, 6000 or 60:00 for 60 min. For blindfolded events the duration is calculated from it, so it is always needed there.'],
+    ['Cutoff', '130 or 1:30 for 1 min 30 s. Later rounds reuse the cutoff of the round before; enter 0 for a round without one.'],
     ['Competitors', 'Expected number. Later rounds suggest 75% of the round before.'],
     ['Minutes', 'Calculated duration. For activities you can enter it yourself.'], ['Groups', ''], ['', '']];
 
@@ -1388,7 +1397,7 @@ globalThis.EventIcons = [
         const blind = event.kind === 'blind';
         cells.push(blind ? na() : input(row, 'timeLimit', 'limit', { key: key('timeLimit'), label: 'Time limit', placeholder: def('timeLimit', E.formatLimit) }));
         cells.push(input(row, 'cumulative', 'limit', { key: key('cumulative'), label: 'Cumulative time limit', placeholder: def('cumulative', E.formatLimit) }));
-        cells.push(blind ? na() : cutoffCell(row, key, out));
+        cells.push(blind ? na() : input(row, 'cutoff', 'cutoff', { key: key('cutoff'), label: 'Cutoff', placeholder: () => def('cutoff', E.formatLimit)() || 'none' }));
         cells.push(input(row, 'competitors', 'count', { key: key('competitors'), label: 'Competitors', placeholder: def('competitors') }));
       }
       cells.push(output(() => (out().duration === null ? '?' : trim(out().duration, 1)), 'out num'));
@@ -1422,23 +1431,6 @@ globalThis.EventIcons = [
     return el;
   }
 
-  function cutoffCell(row, key, out) {
-    const text = input(row, 'cutoff', 'limit', { key: key('cutoff'), label: 'Cutoff' });
-    const none = h('input', { type: 'checkbox', checked: row.noCutoff, data: { key: key('noCutoff') } });
-    none.addEventListener('change', () => {
-      row.noCutoff = none.checked;
-      if (none.checked) { row.cutoff = null; text.value = ''; unreadable.delete(key('cutoff')); }
-      snapshot();
-      refresh();
-    });
-    const label = h('label', { title: 'Hold this round without a cutoff' }, none, 'none');
-    bindings.push(() => {
-      text.disabled = row.noCutoff;
-      label.hidden = !out().cutoffRequired && !row.noCutoff || row.cutoff !== null;
-    });
-    return h('span', { class: 'cutoff' }, text, label);
-  }
-
   function renderDetails(row, event, key, out, def) {
     const opt = (f, kind, label, title) => field(label, input(row, f, kind, { key: key(f), label, placeholder: def(f) }), { title });
     const calc = (label, get, title = '') => {
@@ -1449,7 +1441,7 @@ globalThis.EventIcons = [
     const earliest = opt('earliest', 'clock', 'Not before (time of day)', 'The earliest start, e.g. 13:30. If everything before it ends sooner, the room stays empty until then.');
     if (!event) return h('div', { class: 'details' }, earliest);
     const normal = event.kind === 'normal', seated = event.kind !== 'attempt';
-    const makes = normal ? opt('makesCutoff', 'whole0', 'Make cutoff / cumulative', 'How many are expected to do all attempts. Suggested: 80% with a cutoff, 90% with a cumulative limit.') : null;
+    const makes = normal ? opt('makesCutoff', 'whole0', 'Make cutoff / cumulative', 'How many are expected to do all attempts. Suggested: 80% with a cutoff, 90% with a cumulative limit, everybody if the cutoff is only carried over from the previous round.') : null;
     if (makes) bindings.push(() => { makes.hidden = !out().limited; });
     return h('div', { class: 'details' },
       h('h3', {}, 'Fine tuning (empty = automatic value)'),

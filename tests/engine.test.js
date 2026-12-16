@@ -41,7 +41,7 @@ test('reproduces every calculated cell of the Kubkvarna 2022 sheet', () => {
 
 test('missing required fields are reported and make the following times unknown', () => {
   const { rows, issues } = run([['4x4', {}], ['Lunch', {}]]);
-  assert.deepEqual(issues.map((i) => i.field), ['timeLimit', 'cutoff', 'competitors']);
+  assert.deepEqual(issues.map((i) => i.field), ['timeLimit', 'competitors']);
   assert.ok(issues.every((i) => i.level === 'error' && i.row === 0));
   assert.equal(rows[0].start, 540);
   assert.equal(rows[0].end, null);
@@ -54,8 +54,8 @@ test('general required fields are reported', () => {
   assert.deepEqual(E.compute(c).issues.map((i) => i.field), ['name', 'timers', 'start', null]);
 });
 
-test('"no cutoff" satisfies the cutoff requirement', () => {
-  const { rows, issues } = run([['4x4', { timeLimit: 5, competitors: 30, noCutoff: true }]]);
+test('an empty cutoff means that there is none, for every event', () => {
+  const { rows, issues } = run([['4x4', { timeLimit: 5, competitors: 30 }]]);
   assert.deepEqual(issues, []);
   assert.equal(rows[0].minAttempts, 5);
 });
@@ -100,9 +100,13 @@ test('a day running past midnight is flagged', () => {
   assert.equal(E.formatClock(day.end), '01:40');
 });
 
-test('limits can be written as m:ss or as decimal minutes', () => {
-  for (const t of ['2:30', '2.5', '2,5', ' 2:30.00 ']) assert.equal(E.parseLimit(t), 2.5);
-  for (const t of ['', 'abc', '2:75', '0', '-1', '1:2:3']) assert.ok(Number.isNaN(E.parseLimit(t)), t);
+test('limits can be written with or without a colon, or with units', () => {
+  for (const t of ['2:30', '230', '0230', ' 2:30.00 ', '2m30s', '2 min 30 sec', '150 s']) assert.equal(E.parseLimit(t), 2.5, t);
+  for (const [t, shown] of [['15', '0:15'], ['5', '0:05'], ['90', '1:30'], ['100', '1:00'], ['1500', '15:00'], ['6000', '60:00'], ['1:00:00', '60:00'], ['15 min', '15:00'], ['1h', '60:00']]) {
+    assert.equal(E.formatLimit(E.parseLimit(t)), shown, t);
+  }
+  // 2.5 could be minutes or seconds, so it is refused rather than guessed
+  for (const t of ['', 'abc', '2:75', '275', '0', '000', '-1', '1:2:3', '1:75:00', '2.5', '2,5']) assert.ok(Number.isNaN(E.parseLimit(t)), t);
   assert.equal(E.formatLimit(2.5), '2:30');
   assert.equal(E.formatLimit(60), '60:00');
   assert.equal(E.formatLimit(E.parseLimit('0:20')), '0:20');
@@ -192,4 +196,14 @@ test('every event has an icon and every icon an event', () => {
   require('../src/icons.js');
   const used = new Set(Object.values(E.EVENTS).flatMap((e) => e.ids));
   assert.deepEqual([...used].sort(), globalThis.EventIcons.map(([id]) => id).sort());
+});
+
+test('a cutoff carries on to later rounds without changing their duration; 0 means none', () => {
+  const first = ['4x4', { timeLimit: 5, cutoff: 1.5, competitors: 80 }];
+  const { rows } = run([first, ['4x4', {}], ['4x4', { cutoff: 1.25 }], ['4x4', {}]]);
+  assert.deepEqual(rows.map((r) => r.cutoff), [1.5, 1.5, 1.25, 1.25]);
+  assert.deepEqual(rows.map((r) => [r.competitors, r.makesCutoff]), [[80, 64], [60, 60], [45, 36], [33, 33]]);
+  const without = run([first, ['4x4', { cutoff: 0 }], ['4x4', {}]]).rows;
+  assert.deepEqual(without.map((r) => r.cutoff), [1.5, null, null]);
+  assert.equal(without[1].duration, rows[1].duration);
 });
