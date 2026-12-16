@@ -506,14 +506,19 @@
     for (const update of bindings) update(marks);
     renderIssues();
     renderEvents();
-    const dirty = !session && isDirty();
-    $('file-state').textContent = session ? LIVE_STATES[liveState] : (fileName || 'New competition') + (dirty ? ' – unsaved changes' : '');
-    $('file-state').className = session ? `live ${liveState}` : '';
-    document.title = (dirty ? '• ' : '') + (comp.name.trim() || 'New competition') + ' – WCA Schedule Planner';
+    renderStatus();
     $('save-as').hidden = !fileHandle;
     $('undo').disabled = !done.length && !F.diff(base, F.flatten(comp));
     $('redo').disabled = !undone.length;
     if (session) rememberLive(); else storeDraft();
+  }
+
+  /** Separate from refresh(), because it changes while rows are being added or removed */
+  function renderStatus() {
+    const dirty = !session && isDirty();
+    $('file-state').textContent = session ? LIVE_STATES[liveState] : (fileName || 'New competition') + (dirty ? ' – unsaved changes' : '');
+    $('file-state').className = session ? `live ${liveState}` : '';
+    document.title = (dirty ? '• ' : '') + (comp.name.trim() || 'New competition') + ' – WCA Schedule Planner';
   }
 
   /** Everything to show in the list, including text that could not be understood */
@@ -806,7 +811,7 @@
         state: (state) => {
           if (s && s !== session && s !== opening) return;
           liveState = state;
-          if (s && s === session) refresh();
+          if (s && s === session) renderStatus();
         },
         data: (flat) => {
           if (s === session) return receive(flat);
