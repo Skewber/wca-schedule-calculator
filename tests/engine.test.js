@@ -207,3 +207,22 @@ test('a cutoff carries on to later rounds without changing their duration; 0 mea
   assert.deepEqual(without.map((r) => r.cutoff), [1.5, null, null]);
   assert.equal(without[1].duration, rows[1].duration);
 });
+
+test('when the first round is removed, the next one takes over its limits and competitors', () => {
+  const c = comp([['4x4', { timeLimit: 5, cutoff: 1.5, competitors: 80 }], ['4x4', {}], ['Lunch', {}], ['4x4', { competitors: 12 }]]);
+  E.removeRow(c, 0, 0, 0);
+  const { days, issues } = E.compute(c), rows = days[0].rooms[0].rows;
+  assert.deepEqual(issues, []);
+  assert.deepEqual([rows[0].round, rows[0].timeLimit, rows[0].cutoff, rows[0].competitors], ['Round 1', 5, 1.5, 80]);
+  assert.deepEqual([rows[2].round, rows[2].competitors], ['Final', 12]);
+  E.removeRow(c, 0, 0, 2); // not the first round: nothing is handed on
+  assert.equal(c.days[0].rooms[0].rows.length, 2);
+  assert.equal(c.days[0].rooms[0].rows[0].competitors, 80);
+});
+
+test('what the next round has of its own is kept', () => {
+  const c = comp([['3x3', { timeLimit: 10, competitors: 100 }], ['3x3', { timeLimit: 5, competitors: 20, cutoff: 0 }]]);
+  E.removeRow(c, 0, 0, 0);
+  const [row] = c.days[0].rooms[0].rows;
+  assert.deepEqual([row.timeLimit, row.competitors, row.cutoff], [5, 20, 0]);
+});

@@ -317,6 +317,7 @@
 
         out.name = row.item === CUSTOM ? row.title.trim() : row.item;
         out.isEvent = !!event;
+        out.source = row;
         out.day = di;
         out.room = roomName(comp, plan.room);
         out.start = clock(plan.elapsed);
@@ -344,6 +345,26 @@
 
   /** Column B: hundredths of a minute -> minutes, rounded up to the next 5 */
   const clock = (hundredths) => (hundredths === null ? null : Math.ceil(hundredths / 500) * 5);
+
+  /**
+   * Removes a row. If it was the first round of an event, the next round becomes the first one. It
+   * has no previous round any more to take limits and competitors from, so it gets those of the
+   * removed one wherever it has none of its own.
+   */
+  function removeRow(comp, day, room, index) {
+    const rows = comp.days[day].rooms[room].rows, row = rows[index];
+    const event = EVENTS[row.item];
+    if (event && event.kind !== 'attempt') {
+      const rounds = compute(comp).days.flatMap((d) => d.order).filter((r) => r.source.item === row.item).map((r) => r.source);
+      const next = rounds[0] === row ? rounds[1] : null;
+      if (next) {
+        if (next.timeLimit === null && next.cumulative === null) Object.assign(next, { timeLimit: row.timeLimit, cumulative: row.cumulative });
+        next.cutoff ??= row.cutoff;
+        next.competitors ??= row.competitors;
+      }
+    }
+    rows.splice(index, 1);
+  }
 
   function calcActivity({ comp, row, need }) {
     const fallback = row.item === CUSTOM ? null : comp.settings.activity[row.item];
@@ -495,6 +516,6 @@
 
   root.Engine = {
     EVENTS, ACTIVITIES, CUSTOM, FORMATS, FACTORS, defaultSettings, newRow, newCompetition, roomName,
-    serialize, compact, deserialize, sanitize, isItem, changedSettings, compute, parseClock, formatClock, parseLimit, formatLimit,
+    serialize, compact, deserialize, sanitize, isItem, changedSettings, compute, removeRow, parseClock, formatClock, parseLimit, formatLimit,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

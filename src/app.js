@@ -342,7 +342,7 @@
     const buttons = h('span', { class: 'row-buttons' }, detailsButton,
       h('button', { class: 'icon', title: 'Move up', 'aria-label': 'Move up', disabled: first, data: { key: key('up') }, onclick: () => (ri ? moveRow(row, plan, ri - 1) : moveRow(row, plans[at - 1], plans[at - 1].rows.length)) }, '↑'),
       h('button', { class: 'icon', title: 'Move down', 'aria-label': 'Move down', disabled: last, data: { key: key('down') }, onclick: () => (ri < plan.rows.length - 1 ? moveRow(row, plan, ri + 2) : moveRow(row, plans[at + 1], 0)) }, '↓'),
-      h('button', { class: 'icon', title: 'Remove', 'aria-label': 'Remove', onclick: () => { plan.rows.splice(ri, 1); structure(); toast(`${row.item} removed. Use Undo to bring it back.`); } }, '✕'));
+      h('button', { class: 'icon', title: 'Remove', 'aria-label': 'Remove', onclick: () => { E.removeRow(comp, di, pi, ri); structure(); toast(`${row.item} removed. Use Undo to bring it back.`); } }, '✕'));
 
     const grip = h('span', { class: 'grip', draggable: true, title: 'Drag to reorder' }, '⠿');
     const el = h('div', { class: 'row' + (event ? '' : ' activity'), data: { row: row.id } },
@@ -447,11 +447,13 @@
   /** Put the row in front of what is now at position `ri` of `plan` (one room on one day) */
   function moveRow(row, plan, ri) {
     const from = allPlans().find((p) => p.rows.includes(row));
+    if (!from) return; // the schedule was replaced while dragging
     const at = from.rows.indexOf(row);
     from.rows.splice(at, 1);
     plan.rows.splice(from === plan && at < ri ? ri - 1 : ri, 0, row);
     dragged = null;
     structure();
+    setTimeout(release); // the row that was dragged is gone, so there is no "dragend"
   }
 
   // ---- keeping the page up to date ---------------------------------------------------------
@@ -842,8 +844,24 @@
     }).catch(() => {});
   }
 
+  // Rebuilding the page between pressing and releasing the mouse button, or while a row is being
+  // dragged, would make the click or the row get lost. What comes in then is shown right afterwards.
+  let pressed = null, waiting = false;
+  document.addEventListener('pointerdown', () => {
+    clearTimeout(pressed);
+    pressed = setTimeout(release, 1000); // an opened list does not tell when the button is released
+  }, true);
+  for (const type of ['pointerup', 'pointercancel', 'dragend']) document.addEventListener(type, () => setTimeout(release), true);
+  function release() {
+    clearTimeout(pressed);
+    pressed = null;
+    if (waiting && session && !dragged) receive(session.view());
+  }
+
   /** Something came in from the others: show it, but keep what is being typed here */
   function receive(flat) {
+    waiting = pressed !== null || dragged !== null;
+    if (waiting) return;
     const typing = F.diff(base, F.flatten(comp));
     const next = F.unflatten(flat);
     const received = Object.fromEntries(Object.entries(F.flatten(next)).filter(([path]) => path in flat));
