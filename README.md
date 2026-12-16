@@ -28,11 +28,63 @@ to copy or pass on.
 - **Save** writes a `.schedule.json` file, **Open** loads it again. Chrome and Edge save back into
   the same file; Firefox and Safari save a new copy to the download folder each time.
 - Unsaved work is kept in the browser as a safety net, but only a saved file is permanent.
-- **Share link** creates a link that contains the whole schedule. Whoever opens it gets their own copy
-  to look at or change. The schedule is only in the link itself and is not uploaded anywhere.
+- **Share → Send a copy** creates a link that contains the whole schedule. Whoever opens it gets their own
+  copy to look at or change. The schedule is only in the link itself and is not uploaded anywhere.
+- **Share → Edit together live** lets several people change the same schedule at the same time. Only
+  the person who starts it needs a [setup](#host-live-editing); everyone else just opens the link.
 - **Export schedule** writes xlsx, ods, pdf, csv, html or md, or prints.
 
 `examples/` contains the Kubkvarna 2022 example from the spreadsheet.
+
+## Host live editing
+
+Live schedules are stored in a Firebase Realtime Database. The planner does not come with one: you
+create your own, so nobody else can use up your space and you do not use anybody else's. The free plan
+(Spark) is enough and needs no credit card. You only have to do this once.
+
+**1. Create the database**
+
+1. Open the [Firebase console](https://console.firebase.google.com), sign in with a Google account and
+   create a project. Google Analytics is not needed.
+2. In the menu, open **Databases & Storage → Realtime Database** (not Firestore) and click
+   **Create database**.
+3. Choose a location close to you, e.g. Belgium (`europe-west1`). It cannot be changed later.
+4. Choose **Locked mode** and finish.
+5. Copy the address shown above the (still empty) data. It looks like
+   `https://my-project-default-rtdb.europe-west1.firebasedatabase.app`.
+
+**2. Connect the planner**
+
+1. In the planner, click **Share… → Set up live editing…** and paste the address. A whole
+   `firebaseConfig` works too, if it contains a `databaseURL`. If it does not, it was copied before the
+   database existed.
+2. Click **Copy rules**.
+3. In the Firebase console, open the **Rules** tab of the Realtime Database, replace everything there
+   with the copied rules and click **Publish**.
+4. Back in the planner, click **Test the connection**. New rules can take a few minutes to work.
+
+**3. Edit together**
+
+1. Open the schedule and click **Share… → Start live editing**.
+2. Send the link to the others. They need no account and no setup.
+3. When you are done, click **Share… → End for everyone…**. This removes the schedule from the database;
+   everyone who has it open keeps a copy.
+
+**Good to know**
+
+- Everyone with the link can change the schedule, and can pass the link on. Save a file now and then as
+  a backup.
+- The rules contain a random **organiser code**. Only who has it can start or end live schedules in your
+  database. Never publish the rules or the setup text.
+- Other organisers can set up their own database, or use yours: send them the text from
+  **Copy setup text**, and they paste it in the same window. You need it yourself for a second computer
+  or browser, because the setup is only stored in the browser.
+- If the setup text gets into the wrong hands, click **New organiser code…** and publish the new rules.
+  Links to live schedules keep working.
+- The schedules are stored in readable form, so the owner of the database can see them.
+- The [free plan](https://firebase.google.com/pricing) allows 100 people at the same time, 1 GB of
+  storage and 10 GB of downloads per month. Above that, Firebase stops the database until the next month;
+  it costs nothing as long as you do not add a billing account.
 
 ## Differences from the spreadsheet
 

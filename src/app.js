@@ -1,7 +1,8 @@
 /* The user interface. All calculations are in engine.js, all file formats in exporters.js. */
 (function () {
   'use strict';
-  const E = globalThis.Engine, X = globalThis.Exporters, ICONS = globalThis.EventIcons, S = globalThis.Share;
+  const E = globalThis.Engine, X = globalThis.Exporters, ICONS = globalThis.EventIcons, S = globalThis.Share,
+    F = globalThis.Flat, L = globalThis.Live;
   const $ = (id) => document.getElementById(id);
   const DRAFT_KEY = 'wca-schedule-planner-draft';
 
@@ -12,7 +13,7 @@
   let bindings = [];                    // functions that bring the visible fields up to date
   const unreadable = new Map();         // field key -> message, for text that is not a valid value
   const openDetails = new Set();
-  let nextId = 1;
+  let editing = null;                   // key of the text field in which something is being typed
   let settingsOpen = false;
 
   // ---- small helpers ---------------------------------------------------------------
@@ -43,20 +44,39 @@
 
   // ---- undo ------------------------------------------------------------------------
 
-  let history = [E.serialize(comp)], position = 0;
+  let base = F.flatten(comp);           // the competition after the last finished change
+  let undone = [], done = [];           // changes as made by Flat.diff
 
-  function snapshot() {
-    const text = E.serialize(comp);
-    if (text === history[position]) return;
-    history = history.slice(Math.max(0, position - 99), position + 1);
-    history.push(text);
-    position = history.length - 1;
+  function forgetChanges() {
+    base = F.flatten(comp);
+    undone = [];
+    done = [];
   }
+
+  /** Call when a change is finished, not for every key that is pressed */
+  function snapshot() {
+    const change = moveOn();
+    if (!change) return;
+    done = [...done.slice(-99), change];
+    undone = [];
+  }
+
+  function moveOn() {
+    const now = F.flatten(comp), change = F.diff(base, now);
+    base = now;
+    if (change && session) session.send(F.values(change));
+    return change;
+  }
+
+  /** Only touches what is still as the change left it, so nobody else's later changes are lost */
   function travel(step) {
     snapshot();
-    if (!history[position + step]) return;
-    position += step;
-    comp = E.deserialize(history[position]);
+    const [from, to] = step < 0 ? [done, undone] : [undone, done];
+    if (!from.length) return;
+    comp = F.unflatten(F.applyWhereUnchanged(base, F.invert(from.pop())));
+    const change = moveOn();
+    if (change) to.push(change);
+    else toast('Nothing changed: somebody else has edited this since.');
     render();
   }
 
@@ -86,7 +106,9 @@
     if (!['text', 'limit', 'cutoff', 'clock'].includes(kind)) el.inputMode = 'decimal';
     const show = () => { el.value = target[field] === null ? '' : k.show(target[field]); };
     show();
+    if (kind === 'text') el.maxLength = 200;
     el.addEventListener('input', () => {
+      editing = key;
       const t = kind === 'text' ? el.value : el.value.trim();
       unreadable.delete(key);
       if (kind !== 'text' && t === '') {
@@ -101,8 +123,16 @@
       refresh();
     });
     // Leaving the field shows the value the way it was understood, e.g. 2,5 -> 2:30
-    el.addEventListener('change', () => { if (!unreadable.has(key)) show(); snapshot(); refresh(); });
+    const finish = () => {
+      if (rendering) return;
+      editing = null;
+      snapshot();
+      refresh();
+    };
+    el.addEventListener('change', finish);
+    el.addEventListener('blur', () => { if (editing === key) finish(); }); // after render() there is no "change"
     bindings.push((marks) => {
+      if (editing !== key && !unreadable.has(key)) show();
       const p = typeof placeholder === 'function' ? placeholder() : placeholder;
       const mark = unreadable.has(key) ? 'error' : marks.get(key);
       el.placeholder = mark === 'error' && !p ? 'required' : p || '';
@@ -119,6 +149,7 @@
     el.value = target[field];
     el.addEventListener('change', () => { target[field] = el.value; snapshot(); (onchange || refresh)(); });
     bindings.push((marks) => {
+      if (el.value !== target[field]) el.value = target[field];
       options.forEach(([, text], i) => { if (typeof text === 'function') el.options[i].textContent = text(); });
       el.classList.toggle('error', marks.get(key) === 'error');
     });
@@ -138,11 +169,12 @@
 
   function renderGeneral() {
     const date = h('input', { type: 'date', value: comp.startDate, data: { key: 'startDate' }, onchange: () => { comp.startDate = date.value; snapshot(); refresh(); } });
-    const fixed = { v: comp.fixedSeating ? 'yes' : 'no' };
+    bindings.push(() => { if (date !== document.activeElement) date.value = comp.startDate; });
+    const fixed = { get v() { return comp.fixedSeating ? 'yes' : 'no'; }, set v(value) { comp.fixedSeating = value === 'yes'; } };
     $('general').replaceChildren(
       field('Competition name', input(comp, 'name', 'text', { key: 'name', label: 'Competition name' }), { required: true }),
       field('First day', date, { title: 'Optional. Used to show the date of each day.' }),
-      field('Fixed seating', select(fixed, 'v', [['no', 'No'], ['yes', 'Yes']], { key: 'fixedSeating', label: 'Fixed seating', onchange: () => { comp.fixedSeating = fixed.v === 'yes'; snapshot(); refresh(); } }),
+      field('Fixed seating', select(fixed, 'v', [['no', 'No'], ['yes', 'Yes']], { key: 'fixedSeating', label: 'Fixed seating' }),
         { title: 'Everybody keeps the same station for the whole group. Faster, but needs one judge per competitor.' }),
       field('Extra min. per round', input(comp, 'extraTime', 'signed', { key: 'extraTime', label: 'Extra minutes per round', placeholder: '0', fallback: 0 }),
         { title: 'Added to every round of every event. May be negative.' }),
@@ -209,7 +241,10 @@
   function startField(plan, di, pi) {
     const key = `${di}.${pi}.start`;
     const start = h('input', { type: 'time', value: plan.start, data: { key }, onchange: () => { plan.start = start.value; snapshot(); refresh(); } });
-    bindings.push((marks) => start.classList.toggle('error', marks.has(key)));
+    bindings.push((marks) => {
+      if (start !== document.activeElement) start.value = plan.start;
+      start.classList.toggle('error', marks.has(key));
+    });
     return h('label', {}, 'Starts at', start);
   }
 
@@ -218,7 +253,7 @@
     const label = `Add to day ${di + 1}` + (several() ? `, ${E.roomName(comp, pi)}` : '');
     const add = itemOptions(h('select', { 'aria-label': label, data: { key: `${di}.${pi}.add` } }, h('option', { value: '' }, '+ Add event or activity…')));
     add.addEventListener('change', () => {
-      const row = withId(E.newRow(add.value));
+      const row = E.newRow(add.value);
       plan.rows.push(row);
       structure();
       const first = document.querySelector(`[data-row="${row.id}"] input`);
@@ -421,26 +456,34 @@
 
   // ---- keeping the page up to date ---------------------------------------------------------
 
-  const withId = (row) => { row.id = nextId++; return row; };
-
   /** Call after rows or days were added, moved or removed */
   function structure() {
     snapshot();
     render();
   }
 
+  let rendering = false;
   function render() {
-    const focused = document.activeElement && document.activeElement.dataset.key;
-    for (const plan of allPlans()) for (const row of plan.rows) if (!row.id) withId(row);
+    const active = document.activeElement, focused = active && active.dataset.key;
+    // Somebody else's change must not throw away what is being typed.
+    const typed = focused && editing === focused ? { text: active.value, from: active.selectionStart, to: active.selectionEnd } : null;
+    editing = null;
+    rendering = true;
     bindings = [];
     unreadable.clear();
     result = E.compute(comp);
     renderGeneral();
     $('days').replaceChildren(...comp.days.map(renderDay));
     renderSettings();
+    rendering = false;
     refresh();
     const el = focused && byKey(focused);
     if (el) el.focus();
+    if (el && typed) {
+      el.value = typed.text;
+      el.setSelectionRange(typed.from, typed.to);
+      el.dispatchEvent(new Event('input'));
+    }
   }
 
   const byKey = (key) => document.querySelector(`[data-key="${CSS.escape(key)}"]`);
@@ -463,13 +506,14 @@
     for (const update of bindings) update(marks);
     renderIssues();
     renderEvents();
-    const dirty = isDirty();
-    $('file-state').textContent = (fileName || 'New competition') + (dirty ? ' – unsaved changes' : '');
+    const dirty = !session && isDirty();
+    $('file-state').textContent = session ? LIVE_STATES[liveState] : (fileName || 'New competition') + (dirty ? ' – unsaved changes' : '');
+    $('file-state').className = session ? `live ${liveState}` : '';
     document.title = (dirty ? '• ' : '') + (comp.name.trim() || 'New competition') + ' – WCA Schedule Planner';
     $('save-as').hidden = !fileHandle;
-    $('undo').disabled = position === 0 && E.serialize(comp) === history[0];
-    $('redo').disabled = position >= history.length - 1;
-    storeDraft();
+    $('undo').disabled = !done.length && !F.diff(base, F.flatten(comp));
+    $('redo').disabled = !undone.length;
+    if (session) rememberLive(); else storeDraft();
   }
 
   /** Everything to show in the list, including text that could not be understood */
@@ -507,7 +551,7 @@
   }
 
   function jumpTo(key) {
-    const id = +key.split('.')[0];
+    const id = key.split('.')[0];
     if (!byKey(key) && allPlans().some((p) => p.rows.some((r) => r.id === id))) { openDetails.add(id); render(); }
     if (key.startsWith('settings.')) $('settings').firstChild.open = true;
     const el = byKey(key);
@@ -526,6 +570,21 @@
     try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ text: E.serialize(comp), savedText, fileName })); } catch { /* ignore */ }
   }
 
+  const readDraft = () => JSON.parse(localStorage.getItem(DRAFT_KEY));
+  function loadDraft(draft) {
+    load(draft.text, draft.fileName, null);
+    savedText = E.serialize(E.deserialize(draft.savedText)); // may come from an older version
+  }
+
+  /** The own schedule that is put aside while editing live, if it is not saved to a file */
+  function unsavedDraft() {
+    try {
+      const draft = readDraft(), own = E.deserialize(draft.text), text = E.serialize(own);
+      if (text === E.serialize(E.deserialize(draft.savedText)) || text === E.serialize(comp)) return null;
+      return { draft, name: own.name.trim() || 'without a name' };
+    } catch { return null; }
+  }
+
   function download(name, data, mime) {
     const url = URL.createObjectURL(new Blob([data], { type: mime }));
     h('a', { href: url, download: name }).click();
@@ -533,17 +592,22 @@
   }
 
   function load(text, name, handle) {
-    comp = E.deserialize(text); // throws if it is not one of our files
+    const loaded = E.deserialize(text); // throws if it is not one of our files
+    closeLive();
+    comp = loaded;
     savedText = E.serialize(comp);
     fileName = name;
     fileHandle = handle;
-    history = [savedText];
-    position = 0;
+    forgetChanges();
     openDetails.clear();
     render();
   }
 
-  const mayDiscard = () => !isDirty() || confirm('There are unsaved changes. Continue and lose them?');
+  function mayDiscard() {
+    if (!session) return !isDirty() || confirm('There are unsaved changes. Continue and lose them?');
+    const own = unsavedDraft(); // the live schedule itself stays in the database
+    return !own || confirm(`You still have an unsaved schedule of your own, “${own.name}”. Continue and lose it?`);
+  }
   const PICKER = { types: [{ description: 'Competition schedule', accept: { 'application/json': ['.json'] } }] };
 
   async function open() {
@@ -606,27 +670,40 @@
   async function share() {
     if (!S.supported()) return alert('This browser is too old to create links. Please update it, or save the schedule and send the file.');
     if (!mayDropUnreadable()) return;
-    let link;
-    try { link = `${SITE}#s=${await S.pack(comp)}`; } catch (e) { return alert(e.message); }
-    $('share-link').value = link;
-    $('share-long').hidden = link.length <= 1900;
-    $('share-copy').textContent = 'Copy link';
-    $('share-dialog').showModal();
-    $('share-link').select();
+    let copy;
+    try { copy = `${SITE}#s=${await S.pack(comp)}`; } catch (e) { return alert(e.message); }
+    const recent = session ? [] : readLive().recent;
+    $('share-live').replaceChildren(...liveSection());
+    $('share-recent').replaceChildren(...(recent.length ? [h('h3', {}, 'Your live schedules'),
+      h('ul', {}, ...recent.map((r) => h('li', {}, h('button', { type: 'button', class: 'link', onclick: () => { $('share-dialog').close(); joinLive(r); } }, r.name || 'Without a name'))))] : []));
+    $('share-copy-link').replaceChildren(linkField('share', copy));
+    $('share-long').hidden = copy.length <= 1900;
+    if (!$('share-dialog').open) $('share-dialog').showModal();
   }
 
-  // The link is ready before the click: Safari does not allow waiting between click and copying.
-  async function copyLink() {
-    let copied = true;
-    try { await navigator.clipboard.writeText($('share-link').value); } catch {
-      $('share-link').select();
-      copied = document.execCommand('copy');
-    }
-    $('share-copy').textContent = copied ? 'Copied ✓' : 'Press Ctrl+C to copy';
+  function copyButton(id, text, get, label = 'Copy') {
+    const button = h('button', { type: 'button', id }, label);
+    // What is copied has to be ready before the click: Safari does not allow waiting in between.
+    button.addEventListener('click', async () => {
+      let copied = true;
+      try { await navigator.clipboard.writeText(get()); } catch {
+        if (text) text.select();
+        copied = !!text && document.execCommand('copy');
+      }
+      button.textContent = copied ? 'Copied ✓' : 'Press Ctrl+C to copy';
+    });
+    return button;
+  }
+
+  function linkField(id, url) {
+    const text = h('input', { type: 'text', id: `${id}-link`, value: url, readOnly: true, 'aria-label': 'Link' });
+    text.addEventListener('focus', () => text.select());
+    return h('div', { class: 'copy' }, text, copyButton(`${id}-copy`, text, () => url, 'Copy link'));
   }
 
   /** Opens the schedule in the address, if there is one */
   async function openLink() {
+    if (location.hash.startsWith('#live=')) return openLive();
     const m = LINK.exec(location.hash);
     if (!m) return;
     // Without it, reloading the page would bring the original back and drop later changes.
@@ -634,14 +711,255 @@
     if (!S.supported()) return alert('This browser is too old to open this link. Please update it.');
     try {
       const text = E.serialize(E.deserialize(await S.unpack(m[1])));
-      if (text === E.serialize(comp) && !unreadable.size) return;
-      if (isDirty() && !confirm('The link contains a schedule, but you have unsaved changes in your own. Open the one from the link and lose your changes?')) return;
+      if (!session && text === E.serialize(comp) && !unreadable.size) return;
+      if (!mayDiscard()) return;
       load(text, 'Opened from a link', null);
       toast('Schedule opened from the link. This is your own copy; save it to keep it.');
     } catch (e) {
       alert(`The schedule in this link could not be opened.\n\n${e.message}`);
     }
   }
+
+  // ---- live editing --------------------------------------------------------------------------------
+
+  const LIVE_KEY = 'wca-schedule-planner-live';
+  const LIVE_STATES = {
+    connecting: '● Live – connecting…', live: '● Live – everything is saved online', sending: '● Live – saving…',
+    offline: '○ Live – no connection. Your changes are sent as soon as it is back.',
+  };
+  // While a live schedule is open, `session` is the connection to it. The own schedule waits in the draft.
+  let session = null, opening = null, liveState = 'connecting';
+
+  /** { setup: { db, code, shared } or null, recent: [{ db, id, name }] }, kept in this browser only */
+  function readLive() {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(LIVE_KEY)) || {}; } catch { /* nothing usable */ }
+    return { setup: saved.setup || null, recent: Array.isArray(saved.recent) ? saved.recent : [] };
+  }
+  function writeLive(changes) {
+    try { localStorage.setItem(LIVE_KEY, JSON.stringify({ ...readLive(), ...changes })); } catch { /* not allowed here */ }
+  }
+
+  const same = (a, b) => a.db === b.db && a.id === b.id;
+  function rememberLive() {
+    const { db, id } = session.target, name = comp.name.trim(), { recent } = readLive();
+    if (recent[0] && same(recent[0], session.target) && recent[0].name === name) return;
+    writeLive({ recent: [{ db, id, name }, ...recent.filter((r) => !same(r, session.target))].slice(0, 20) });
+  }
+  const forgetLive = (target) => writeLive({ recent: readLive().recent.filter((r) => !same(r, target)) });
+
+  function liveSection() {
+    const { setup } = readLive();
+    const button = (label, onclick, cls = '') => h('button', { type: 'button', class: cls, onclick }, label);
+    if (session) {
+      return [h('p', {}, 'You are editing this schedule live. Everyone with this link can change it, and everyone sees the changes.'),
+        linkField('live', SITE + L.link(session.target)),
+        h('div', { class: 'buttons' }, button('Leave', leaveLive), setup && setup.db === session.target.db ? button('End for everyone…', endLive) : null)];
+    }
+    if (!setup) {
+      return [h('p', {}, 'Several people can change the schedule at the same time. Whoever starts this needs a free Firebase database, which is set up once. Everyone else only needs the link.'),
+        h('div', { class: 'buttons' }, button('Set up live editing…', openSetup))];
+    }
+    return [h('p', {}, 'Everyone with the link can change the schedule, and everyone sees the changes.'),
+      h('div', { class: 'buttons' }, button('Start live editing', startLive, 'primary'), button('Setup…', openSetup))];
+  }
+
+  async function startLive(e) {
+    const button = e.target;
+    button.disabled = true;
+    button.textContent = 'Starting…';
+    try {
+      const target = await L.start(readLive().setup, F.flatten(comp));
+      const text = E.serialize(comp), file = [fileName, fileHandle];
+      savedText = text; // it is online now, so the draft no longer counts as unsaved work
+      storeDraft();
+      await joinLive(target);
+      [fileName, fileHandle] = file;
+      refresh();
+      share();
+    } catch (error) {
+      alert(error.message);
+      share();
+    }
+  }
+
+  function openLive() {
+    const target = L.parseLink(location.hash);
+    if (target) joinLive(target);
+    else {
+      window.history.replaceState(null, '', location.pathname + location.search);
+      alert('This link to a live schedule is incomplete or damaged. Please ask for it again and make sure that it is copied completely.');
+    }
+  }
+
+  /** Resolves as soon as the schedule is shown */
+  function joinLive(target) {
+    if (session && same(session.target, target)) return Promise.resolve();
+    closeLive();
+    // The link stays in the address bar, so reloading or a bookmark lead back to the same schedule.
+    window.history.replaceState(null, '', L.link(target));
+    liveState = 'connecting';
+    toast('Opening the live schedule…');
+    return new Promise((resolve, reject) => {
+      let s = null;
+      s = opening = L.join(target, {
+        state: (state) => {
+          if (s && s !== session && s !== opening) return;
+          liveState = state;
+          if (s && s === session) refresh();
+        },
+        data: (flat) => {
+          if (s === session) return receive(flat);
+          opening = null;
+          session = s;
+          comp = F.unflatten(flat);
+          forgetChanges();
+          fileName = fileHandle = null;
+          openDetails.clear();
+          render();
+          toast('You are editing live. Everyone with the link sees your changes.');
+          resolve();
+        },
+        refused: (message) => toast(`A change could not be saved online and was undone: ${message}`),
+        gone: (message) => {
+          forgetLive(target);
+          if (s === session) {
+            $('share-dialog').close();
+            keepCopy();
+            alert(`${message}\n\nYou still have a copy of it here. Save it if you want to keep it.`);
+          } else {
+            closeLive();
+            alert(message);
+            reject(new Error(message));
+          }
+        },
+      });
+    }).catch(() => {});
+  }
+
+  /** Something came in from the others: show it, but keep what is being typed here */
+  function receive(flat) {
+    const typing = F.diff(base, F.flatten(comp));
+    const next = F.unflatten(flat);
+    const received = Object.fromEntries(Object.entries(F.flatten(next)).filter(([path]) => path in flat));
+    if (!F.diff(base, received)) return;
+    base = received;
+    const merged = typing ? F.unflatten(F.apply(F.flatten(next), F.values(typing))) : next;
+
+    // If only values have changed, the page can stay as it is. That does not disturb anybody
+    // who has just opened a list or is about to click something.
+    const shape = (c) => JSON.stringify([c.rooms.map((r) => r.id), c.days.map((d) => [d.id, d.rooms.map((p) => p.rows.map((r) => [r.id, r.item]))])]);
+    if (shape(merged) !== shape(comp)) {
+      comp = merged;
+      render();
+      return;
+    }
+    const { rooms, days, settings, ...general } = merged;
+    Object.assign(comp, general);
+    for (const [key, v] of Object.entries(settings)) {
+      if (typeof v === 'object') Object.assign(comp.settings[key], v);
+      else comp.settings[key] = v;
+    }
+    rooms.forEach((r, i) => Object.assign(comp.rooms[i], r));
+    days.forEach((d, i) => {
+      comp.days[i].pos = d.pos;
+      d.rooms.forEach((p, j) => {
+        comp.days[i].rooms[j].start = p.start;
+        p.rows.forEach((r, n) => Object.assign(comp.days[i].rooms[j].rows[n], r));
+      });
+    });
+    refresh();
+  }
+
+  function closeLive() {
+    if (!session && !opening) return;
+    for (const s of [session, opening]) if (s) s.close();
+    session = opening = null;
+    if (location.hash.startsWith('#live=')) window.history.replaceState(null, '', location.pathname + location.search);
+  }
+
+  /** Go on with the schedule on this computer only */
+  function keepCopy() {
+    const own = unsavedDraft(), text = E.serialize(comp);
+    closeLive();
+    if (own && !confirm(`Keep a copy of the live schedule here? It would replace your own unsaved schedule, “${own.name}”.\n\nOK: keep the copy\nCancel: go back to your own schedule`)) return loadDraft(own.draft), render();
+    load(text, 'Copy of a live schedule', null);
+    savedText = '';
+    refresh();
+  }
+
+  function leaveLive() {
+    snapshot();
+    if (session.unsent() && !confirm('Some of your changes have not been sent yet, the others would not get them. Leave anyway?')) return;
+    $('share-dialog').close();
+    keepCopy();
+  }
+
+  async function endLive() {
+    if (!confirm('End live editing for everyone? The schedule is removed from the database and the link stops working. Everyone who has it open keeps a copy.')) return;
+    const { target } = session;
+    try { await L.end(readLive().setup, target); } catch (e) { alert(e.message); } // session.gone does the rest
+  }
+
+  // The setup: everything is stored as soon as it is understood, there is no separate "Save".
+  function openSetup() {
+    $('share-dialog').close();
+    $('setup-text').value = '';
+    $('setup-error').hidden = true;
+    renderSetup();
+    $('setup-dialog').showModal();
+  }
+
+  function renderSetup() {
+    const { setup } = readLive();
+    $('setup-steps').hidden = $('setup-remove').hidden = !setup;
+    $('setup-result').textContent = '';
+    if (!setup) return;
+    $('setup-db').textContent = setup.db;
+    $('setup-own').hidden = !!setup.shared;
+    const rules = h('textarea', { id: 'setup-rules', readOnly: true, rows: 6, spellcheck: false, 'aria-label': 'Access rules', value: L.rules(setup.code) });
+    $('setup-rules-box').replaceChildren(rules, h('div', { class: 'buttons' }, copyButton('setup-rules-copy', rules, () => rules.value, 'Copy rules'),
+      h('button', { type: 'button', id: 'setup-new-code', title: 'If somebody has the setup text who should not have it', onclick: newCode }, 'New organiser code…')));
+    $('setup-friends').replaceChildren(copyButton('setup-text-copy', null, () => L.setupText(setup), 'Copy setup text'));
+  }
+
+  $('setup-text').addEventListener('input', () => {
+    const text = $('setup-text').value;
+    $('setup-error').hidden = true;
+    if (!text.trim()) return;
+    try {
+      const found = L.parseSetup(text), { setup } = readLive();
+      const known = setup && setup.db === found.db ? setup : null;
+      writeLive({ setup: found.code ? { ...found, shared: !(known && known.code === found.code && !known.shared) } : known || { ...found, code: L.newCode(), shared: false } });
+      renderSetup();
+    } catch (e) {
+      $('setup-error').textContent = e.message;
+      $('setup-error').hidden = false;
+    }
+  });
+
+  function newCode() {
+    if (!confirm('Create a new organiser code? The rules change, so you have to publish them in Firebase again. After that, setup texts you have given to friends no longer work. Links to live schedules are not affected.')) return;
+    writeLive({ setup: { ...readLive().setup, code: L.newCode() } });
+    renderSetup();
+  }
+
+  $('setup-test').addEventListener('click', async () => {
+    $('setup-result').className = 'muted';
+    $('setup-result').textContent = 'Testing…';
+    try {
+      await L.test(readLive().setup);
+      $('setup-result').textContent = '✓ Everything works. You can start live editing under “Share…”.';
+    } catch (e) {
+      $('setup-result').className = 'warning';
+      $('setup-result').textContent = e.message;
+    }
+  });
+  $('setup-remove').addEventListener('click', () => {
+    if (!confirm('Remove the setup from this browser? Your live schedules stay online and their links keep working, but you need the setup text to end them or to start new ones.')) return;
+    writeLive({ setup: null });
+    renderSetup();
+  });
 
   // ---- export ------------------------------------------------------------------------------------
 
@@ -689,7 +1007,6 @@
   $('redo').addEventListener('click', () => travel(1));
   $('export').addEventListener('click', openExport);
   $('share').addEventListener('click', share);
-  $('share-copy').addEventListener('click', copyLink);
   $('add-day').addEventListener('click', () => { comp.days.push({ rooms: comp.days.at(-1).rooms.map((p) => ({ start: p.start || '09:00', rows: [] })) }); structure(); });
   $('file-input').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); });
 
@@ -703,13 +1020,15 @@
     if (k === 'z' && !typing) { e.preventDefault(); travel(e.shiftKey ? 1 : -1); }
     if (k === 'y' && !typing) { e.preventDefault(); travel(1); }
   });
-  window.addEventListener('beforeunload', (e) => { if (isDirty()) e.preventDefault(); });
+  window.addEventListener('beforeunload', (e) => {
+    if (session) snapshot();
+    if (session ? session.unsent() : isDirty()) e.preventDefault();
+  });
 
   try {
-    const draft = JSON.parse(localStorage.getItem(DRAFT_KEY));
+    const draft = readDraft();
     if (draft) {
-      load(draft.text, draft.fileName, null);
-      savedText = E.serialize(E.deserialize(draft.savedText)); // may come from an older version
+      loadDraft(draft);
       if (isDirty()) toast('Your unsaved work from last time was restored');
     }
   } catch { /* no usable draft */ }

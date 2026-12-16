@@ -19,7 +19,7 @@
     <button id="undo" title="Undo">Undo</button>
     <button id="redo" title="Redo">Redo</button>
     <span class="gap"></span>
-    <button id="share" title="Create a link that opens a copy of this schedule">Share link…</button>
+    <button id="share" title="Edit together live, or send a copy as a link">Share…</button>
     <button id="export" class="primary">Export schedule…</button>
   </div>
   <div id="events" class="events" role="group" aria-label="Events in this competition" hidden></div>
@@ -50,15 +50,40 @@
 
 <dialog id="share-dialog">
   <form method="dialog">
-    <h2>Share link</h2>
+    <h2>Share</h2>
+    <h3>Edit together live</h3>
+    <div id="share-live"></div>
+    <div id="share-recent"></div>
+    <h3>Send a copy</h3>
     <p>Whoever opens this link gets their own copy of the schedule as it is now. Your later changes are not included; create a new link for them.</p>
-    <input type="text" id="share-link" readonly aria-label="Link">
+    <div id="share-copy-link"></div>
     <p id="share-long" class="muted" hidden>This is a long link. Some chat apps may cut it off; if so, save the schedule and send the file instead.</p>
-    <div class="buttons">
-      <span class="gap"></span>
-      <button type="submit">Close</button>
-      <button type="button" class="primary" id="share-copy">Copy link</button>
+    <div class="buttons"><span class="gap"></span><button type="submit">Close</button></div>
+  </form>
+</dialog>
+
+<dialog id="setup-dialog" class="wide">
+  <form method="dialog">
+    <h2>Set up live editing</h2>
+    <p>Live schedules are stored in a free Firebase database that belongs to you. The <a href="https://github.com/Skewber/wca-schedule-calculator#host-live-editing" target="_blank" rel="noopener">step-by-step guide</a> shows how to create one. What you enter here stays in this browser.</p>
+    <label class="field"><span>Paste the address of your Realtime Database, your firebaseConfig, or the setup text from a friend</span>
+      <textarea id="setup-text" rows="3" spellcheck="false" autocomplete="off"></textarea></label>
+    <div id="setup-error" class="warning" hidden></div>
+    <div id="setup-steps">
+      <p>Database: <strong id="setup-db"></strong></p>
+      <div id="setup-own">
+        <h3>Access rules</h3>
+        <p>In the Firebase console, open “Databases &amp; Storage”, “Realtime Database”, then “Rules”. Replace everything there with these rules and click “Publish”. They contain your organiser code: only who has it can start live schedules in your database.</p>
+        <div id="setup-rules-box"></div>
+      </div>
+      <h3>Test</h3>
+      <div class="buttons"><button type="button" id="setup-test" class="primary">Test the connection</button></div>
+      <p id="setup-result" role="status"></p>
+      <h3>Other organisers</h3>
+      <p>Somebody you trust can start live schedules in this database too: send them this setup text, to paste it above. Nobody needs it just to edit a live schedule.</p>
+      <div id="setup-friends" class="buttons"></div>
     </div>
+    <div class="buttons"><button type="button" id="setup-remove">Remove setup</button><span class="gap"></span><button type="submit">Close</button></div>
   </form>
 </dialog>
 
@@ -70,6 +95,8 @@
 <script src="exporters.js"></script>
 <script src="icons.js"></script>
 <script src="share.js"></script>
+<script src="flat.js"></script>
+<script src="live.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

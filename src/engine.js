@@ -95,12 +95,23 @@
    * value that existing links will then be read with the new one.
    */
   function compact(comp) {
-    const c = sanitize(comp), standard = defaultSettings();
-    const changed = (values, from) => Object.fromEntries(Object.entries(values).filter(([k, v]) => v !== from[k]));
-    const { attempt, activity, ...factors } = c.settings;
-    c.settings = { ...changed(factors, standard), attempt: changed(attempt, standard.attempt), activity: changed(activity, standard.activity) };
+    const c = sanitize(comp);
+    c.settings = changedSettings(c.settings);
     for (const day of c.days) for (const plan of day.rooms) plan.rows = plan.rows.map((r) => ({ item: r.item, ...changed(r, newRow(r.item)) }));
     return JSON.stringify({ format: FILE_FORMAT, version: FILE_VERSION, ...c });
+  }
+
+  const changed = (values, from) => Object.fromEntries(Object.entries(values).filter(([k, v]) => v !== from[k]));
+
+  /** Only the settings that are not the standard ones */
+  function changedSettings({ attempt, activity, ...factors }) {
+    const standard = defaultSettings();
+    const out = changed(factors, standard);
+    for (const [group, values] of [['attempt', attempt], ['activity', activity]]) {
+      const c = changed(values, standard[group]);
+      if (Object.keys(c).length) out[group] = c;
+    }
+    return out;
   }
 
   function deserialize(text) {
@@ -112,7 +123,7 @@
   }
 
   const num = (v, min) => (typeof v === 'number' && isFinite(v) && v >= min ? v : null);
-  const str = (v) => (typeof v === 'string' ? v : '');
+  const str = (v) => (typeof v === 'string' ? v.slice(0, 200) : '');
   const count = (v) => (Number.isInteger(v) && v >= 1 ? v : null);
 
   function sanitize(d) {
@@ -484,6 +495,6 @@
 
   root.Engine = {
     EVENTS, ACTIVITIES, CUSTOM, FORMATS, FACTORS, defaultSettings, newRow, newCompetition, roomName,
-    serialize, compact, deserialize, compute, parseClock, formatClock, parseLimit, formatLimit,
+    serialize, compact, deserialize, sanitize, isItem, changedSettings, compute, parseClock, formatClock, parseLimit, formatLimit,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -45,6 +45,8 @@ input::placeholder { color: var(--muted); opacity: .85; }
 .bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding: 9px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .file { display: flex; gap: 12px; align-items: baseline; flex: 1; }
 #file-state { color: var(--muted); font-size: 13px; }
+#file-state.live { color: var(--accent); }
+#file-state.offline { color: var(--bad); }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .events { display: flex; flex-wrap: wrap; gap: 5px; width: 100%; }
 .event { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); }
@@ -117,6 +119,16 @@ input::placeholder { color: var(--muted); opacity: .85; }
 #settings .grid.long { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 
 dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); padding: 20px; width: min(480px, 94vw); }
+dialog.wide { width: min(640px, 94vw); }
+dialog h3 { font-size: 14px; margin: 18px 0 4px; }
+dialog p { margin: 4px 0 8px; }
+dialog a { color: var(--accent); }
+dialog h3 ~ div > .buttons, dialog h3 + .buttons, #setup-friends { margin-top: 8px; }
+dialog ul { margin: 0; padding: 0; list-style: none; }
+button.link { background: none; border: 0; padding: 2px 0; color: var(--accent); text-decoration: underline; text-align: left; }
+textarea { font: 12px/1.4 ui-monospace, monospace; width: 100%; color: inherit; background: var(--field); border: 1px solid var(--line); border-radius: 5px; padding: 6px 7px; resize: vertical; }
+.copy { display: flex; gap: 8px; }
+.copy button { white-space: nowrap; }
 dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog fieldset { border: 0; padding: 0; margin: 14px 0; display: grid; gap: 7px; }
 dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
@@ -158,7 +170,7 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
     <button id="undo" title="Undo">Undo</button>
     <button id="redo" title="Redo">Redo</button>
     <span class="gap"></span>
-    <button id="share" title="Create a link that opens a copy of this schedule">Share link…</button>
+    <button id="share" title="Edit together live, or send a copy as a link">Share…</button>
     <button id="export" class="primary">Export schedule…</button>
   </div>
   <div id="events" class="events" role="group" aria-label="Events in this competition" hidden></div>
@@ -189,15 +201,40 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
 
 <dialog id="share-dialog">
   <form method="dialog">
-    <h2>Share link</h2>
+    <h2>Share</h2>
+    <h3>Edit together live</h3>
+    <div id="share-live"></div>
+    <div id="share-recent"></div>
+    <h3>Send a copy</h3>
     <p>Whoever opens this link gets their own copy of the schedule as it is now. Your later changes are not included; create a new link for them.</p>
-    <input type="text" id="share-link" readonly aria-label="Link">
+    <div id="share-copy-link"></div>
     <p id="share-long" class="muted" hidden>This is a long link. Some chat apps may cut it off; if so, save the schedule and send the file instead.</p>
-    <div class="buttons">
-      <span class="gap"></span>
-      <button type="submit">Close</button>
-      <button type="button" class="primary" id="share-copy">Copy link</button>
+    <div class="buttons"><span class="gap"></span><button type="submit">Close</button></div>
+  </form>
+</dialog>
+
+<dialog id="setup-dialog" class="wide">
+  <form method="dialog">
+    <h2>Set up live editing</h2>
+    <p>Live schedules are stored in a free Firebase database that belongs to you. The <a href="https://github.com/Skewber/wca-schedule-calculator#host-live-editing" target="_blank" rel="noopener">step-by-step guide</a> shows how to create one. What you enter here stays in this browser.</p>
+    <label class="field"><span>Paste the address of your Realtime Database, your firebaseConfig, or the setup text from a friend</span>
+      <textarea id="setup-text" rows="3" spellcheck="false" autocomplete="off"></textarea></label>
+    <div id="setup-error" class="warning" hidden></div>
+    <div id="setup-steps">
+      <p>Database: <strong id="setup-db"></strong></p>
+      <div id="setup-own">
+        <h3>Access rules</h3>
+        <p>In the Firebase console, open “Databases &amp; Storage”, “Realtime Database”, then “Rules”. Replace everything there with these rules and click “Publish”. They contain your organiser code: only who has it can start live schedules in your database.</p>
+        <div id="setup-rules-box"></div>
+      </div>
+      <h3>Test</h3>
+      <div class="buttons"><button type="button" id="setup-test" class="primary">Test the connection</button></div>
+      <p id="setup-result" role="status"></p>
+      <h3>Other organisers</h3>
+      <p>Somebody you trust can start live schedules in this database too: send them this setup text, to paste it above. Nobody needs it just to edit a live schedule.</p>
+      <div id="setup-friends" class="buttons"></div>
     </div>
+    <div class="buttons"><button type="button" id="setup-remove">Remove setup</button><span class="gap"></span><button type="submit">Close</button></div>
   </form>
 </dialog>
 
@@ -303,12 +340,23 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
    * value that existing links will then be read with the new one.
    */
   function compact(comp) {
-    const c = sanitize(comp), standard = defaultSettings();
-    const changed = (values, from) => Object.fromEntries(Object.entries(values).filter(([k, v]) => v !== from[k]));
-    const { attempt, activity, ...factors } = c.settings;
-    c.settings = { ...changed(factors, standard), attempt: changed(attempt, standard.attempt), activity: changed(activity, standard.activity) };
+    const c = sanitize(comp);
+    c.settings = changedSettings(c.settings);
     for (const day of c.days) for (const plan of day.rooms) plan.rows = plan.rows.map((r) => ({ item: r.item, ...changed(r, newRow(r.item)) }));
     return JSON.stringify({ format: FILE_FORMAT, version: FILE_VERSION, ...c });
+  }
+
+  const changed = (values, from) => Object.fromEntries(Object.entries(values).filter(([k, v]) => v !== from[k]));
+
+  /** Only the settings that are not the standard ones */
+  function changedSettings({ attempt, activity, ...factors }) {
+    const standard = defaultSettings();
+    const out = changed(factors, standard);
+    for (const [group, values] of [['attempt', attempt], ['activity', activity]]) {
+      const c = changed(values, standard[group]);
+      if (Object.keys(c).length) out[group] = c;
+    }
+    return out;
   }
 
   function deserialize(text) {
@@ -320,7 +368,7 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
   }
 
   const num = (v, min) => (typeof v === 'number' && isFinite(v) && v >= min ? v : null);
-  const str = (v) => (typeof v === 'string' ? v : '');
+  const str = (v) => (typeof v === 'string' ? v.slice(0, 200) : '');
   const count = (v) => (Number.isInteger(v) && v >= 1 ? v : null);
 
   function sanitize(d) {
@@ -692,7 +740,7 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
 
   root.Engine = {
     EVENTS, ACTIVITIES, CUSTOM, FORMATS, FACTORS, defaultSettings, newRow, newCompetition, roomName,
-    serialize, compact, deserialize, compute, parseClock, formatClock, parseLimit, formatLimit,
+    serialize, compact, deserialize, sanitize, isItem, changedSettings, compute, parseClock, formatClock, parseLimit, formatLimit,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 </script>
@@ -1182,10 +1230,442 @@ globalThis.EventIcons = [
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 </script>
 <script>
+/*
+ * A competition as a flat list of single values, e.g. { 'rows/k3f/cutoff': 1.5, ... }. Changes can
+ * then be described as "this value was that", which undo and live editing are built on: changes to
+ * different values never get in each other's way.
+ *
+ * Rooms, days and rows get an `id` that stays the same when they are moved, and a `pos` that puts
+ * them in order. Standard values are left out. No browser APIs, so it also runs in the Node tests.
+ */
+(function (root) {
+  'use strict';
+  const E = root.Engine;
+
+  // Ids start with a letter because the database turns numbers into lists. They are short on
+  // purpose: the access rules (live.js) allow no others, which limits the size of a schedule.
+  const LETTERS = 'abcdefghijklmnopqrstuvwxyz', CHARS = LETTERS + '0123456789';
+  function newId(used = new Set()) {
+    const any = (chars) => chars[Math.floor(Math.random() * chars.length)];
+    let id;
+    do id = any(LETTERS) + any(CHARS) + any(CHARS); while (used.has(id));
+    return id;
+  }
+
+  function giveIds(list) {
+    const used = new Set(list.map((x) => x.id));
+    for (const x of list) if (!x.id) used.add(x.id = newId(used));
+  }
+
+  const before = (a, b) => a.pos < b.pos || a.pos === b.pos && a.id < b.id;
+  const order = (a, b) => (before(a, b) ? -1 : 1);
+
+  /** Make the positions match the order of the list while changing as few of them as possible */
+  function givePositions(list) {
+    // The longest series that is already in order keeps its positions.
+    const best = [];
+    list.forEach((x, i) => {
+      best[i] = typeof x.pos === 'number' ? [i] : [];
+      for (let j = 0; best[i].length && j < i; j++) {
+        if (best[j].length && before(list[j], x) && best[j].length + 1 > best[i].length) best[i] = [...best[j], i];
+      }
+    });
+    const keep = new Set(best.reduce((a, b) => (b.length > a.length ? b : a), []));
+    for (let i = 0; i < list.length;) {
+      if (keep.has(i)) { i++; continue; }
+      let end = i;
+      while (end < list.length && !keep.has(end)) end++;
+      const low = i ? list[i - 1].pos : end < list.length ? list[end].pos - (end - i + 1) : 0;
+      const step = end < list.length ? (list[end].pos - low) / (end - i + 1) : 1;
+      if (step < 1e-9) return list.forEach((x, n) => { x.pos = n + 1; }); // no space left in between
+      for (let n = i; n < end; n++) list[n].pos = low + step * (n - i + 1);
+      i = end;
+    }
+  }
+
+  /** Also gives everything in `comp` that is new an id and a position */
+  function flatten(comp) {
+    const flat = {};
+    const put = (path, v) => { if (v !== null && v !== undefined && v !== '' && v !== false) flat[path] = v; };
+    const plans = comp.days.flatMap((d) => d.rooms);
+    giveIds(comp.rooms);
+    giveIds(comp.days);
+    giveIds(plans.flatMap((p) => p.rows));
+    for (const list of [comp.rooms, comp.days, ...plans.map((p) => p.rows)]) givePositions(list);
+
+    put('name', comp.name);
+    put('startDate', comp.startDate);
+    put('fixedSeating', comp.fixedSeating);
+    put('extraTime', comp.extraTime || null);
+    const settings = E.changedSettings(comp.settings);
+    if (Object.keys(settings).length) flat.settings = JSON.stringify(settings);
+    for (const r of comp.rooms) for (const f of ['pos', 'name', 'timers', 'stages']) put(`rooms/${r.id}/${f}`, r[f]);
+    for (const d of comp.days) {
+      put(`days/${d.id}/pos`, d.pos);
+      d.rooms.forEach((plan, i) => {
+        put(`days/${d.id}/start/${comp.rooms[i].id}`, plan.start);
+        for (const row of plan.rows) {
+          const at = `rows/${row.id}/`;
+          put(at + 'day', d.id);
+          put(at + 'room', comp.rooms[i].id);
+          for (const [f, v] of Object.entries(row)) if (f !== 'id') put(at + f, v);
+        }
+      });
+    }
+    return flat;
+  }
+
+  /** Back to a competition. Leftovers, such as a value of a row that somebody else removed, are ignored. */
+  function unflatten(flat) {
+    const tree = {};
+    for (const [path, v] of Object.entries(flat)) {
+      const keys = path.split('/'), last = keys.pop();
+      let node = tree;
+      for (const k of keys) node = Object.hasOwn(node, k) && typeof node[k] === 'object' ? node[k] : (node[k] = {});
+      node[last] = v;
+    }
+    const list = (o) => Object.entries(o && typeof o === 'object' ? o : {})
+      .map(([id, x]) => ({ ...x, id })).filter((x) => typeof x.pos === 'number').sort(order);
+    const rooms = list(tree.rooms), days = list(tree.days), rows = list(tree.rows).filter((r) => E.isItem(r.item));
+    let settings = {};
+    try { settings = JSON.parse(tree.settings); } catch { /* none, or unreadable: standard values */ }
+
+    const at = (d, r) => rows.filter((x) => x.day === d.id && x.room === r.id);
+    const comp = E.sanitize({
+      ...tree, rooms, settings,
+      days: days.map((d) => ({ rooms: rooms.map((r) => ({ start: d.start && d.start[r.id], rows: at(d, r) })) })),
+    });
+    const mark = (x, from) => Object.assign(x, { id: from.id, pos: from.pos });
+    rooms.forEach((r, i) => mark(comp.rooms[i], r));
+    days.forEach((d, i) => {
+      mark(comp.days[i], d);
+      rooms.forEach((r, j) => at(d, r).forEach((x, n) => mark(comp.days[i].rooms[j].rows[n], x)));
+    });
+    return comp;
+  }
+
+  /** The changes from one flat list to another: { path: [old, new] } with null for "not there", or null */
+  function diff(from, to) {
+    const change = {};
+    for (const path of new Set([...Object.keys(from), ...Object.keys(to)])) {
+      const a = from[path] ?? null, b = to[path] ?? null;
+      if (a !== b) change[path] = [a, b];
+    }
+    return Object.keys(change).length ? change : null;
+  }
+
+  const invert = (change) => Object.fromEntries(Object.entries(change).map(([path, [a, b]]) => [path, [b, a]]));
+  /** Only the new values: { path: value or null } */
+  const values = (change) => Object.fromEntries(Object.entries(change).map(([path, [, b]]) => [path, b]));
+
+  /** `flat` with the given values set; null removes */
+  function apply(flat, patch) {
+    const out = { ...flat };
+    for (const [path, v] of Object.entries(patch)) {
+      if (v === null) delete out[path];
+      else out[path] = v;
+    }
+    return out;
+  }
+
+  /** Like apply(), but leaves everything alone that is no longer as the change left it */
+  function applyWhereUnchanged(flat, change) {
+    return apply(flat, values(Object.fromEntries(Object.entries(change).filter(([path, [a]]) => (flat[path] ?? null) === a))));
+  }
+
+  root.Flat = { newId, flatten, unflatten, diff, invert, values, apply, applyWhereUnchanged };
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+</script>
+<script>
+/*
+ * Live editing: several people change the same schedule at the same time. It is kept in a Firebase
+ * Realtime Database that belongs to whoever started it; this file contains no address of one.
+ * Only the REST interface is used (fetch and EventSource), so Google's library is not needed.
+ *
+ * In the database:
+ *   live/<id>/...    the schedule as in flat.js, plus v (format) and seen/<client> (see Session)
+ *   codes/<id>       the organiser code, needed to start or end a schedule. Nobody can read it.
+ * Whoever knows an <id> can change that schedule. It is random, and ids cannot be listed.
+ */
+(function (root) {
+  'use strict';
+  const E = root.Engine, F = root.Flat;
+  const FORMAT = 1;
+
+  // ---- addresses, links and setup ---------------------------------------------------------
+
+  // Only real Firebase databases, so that a link cannot make the page talk to just any server.
+  const HOST = /[a-z0-9-]+(?:\.[a-z0-9-]+)?\.(?:firebaseio\.com|firebasedatabase\.app)(?![\w.-])/;
+  // For the tests: the emulator, and only if the planner itself runs on the same computer.
+  const LOCAL = /^127\.0\.0\.1:\d+\?ns=[a-z0-9-]+$/;
+  const isDatabase = (db) => new RegExp(`^${HOST.source}$`).test(db)
+    || LOCAL.test(db) && !!root.location && root.location.hostname === '127.0.0.1';
+
+  function address(db, path) {
+    const [host, query] = db.split('?');
+    return `${query ? 'http' : 'https'}://${host}/${path}.json${query ? '?' + query : ''}`;
+  }
+
+  function random(length) {
+    const CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    return [...crypto.getRandomValues(new Uint8Array(length))].map((b) => CHARS[b & 63]).join('');
+  }
+
+  const link = ({ db, id }) => `#live=${encodeURIComponent(db)}/${id}`;
+  function parseLink(hash) {
+    const m = /^#live=([^/]+)\/([\w-]{22})$/.exec(hash);
+    if (!m) return null;
+    let db;
+    try { db = decodeURIComponent(m[1]); } catch { return null; }
+    return isDatabase(db) ? { db, id: m[2] } : null;
+  }
+
+  const SETUP = 'wca-live-setup';
+  /** One text for a friend who may use the same database */
+  const setupText = ({ db, code }) => `${SETUP} ${db} ${code}`;
+
+  /**
+   * Understands a setup text, a Firebase config or just the address of the database.
+   * A `code` is only returned if there is one in the text.
+   */
+  function parseSetup(text) {
+    const shared = new RegExp(`${SETUP}\\s+(\\S+)\\s+([\\w-]{24})(?![\\w-])`).exec(text);
+    if (shared && isDatabase(shared[1])) return { db: shared[1], code: shared[2] };
+    if (isDatabase(text.trim())) return { db: text.trim() };
+    const host = HOST.exec(text.toLowerCase());
+    if (host) return { db: host[0] };
+    throw new Error(/apiKey|projectId|firebaseapp/.test(text)
+      ? 'This config has no “databaseURL”, so it was probably copied before the database existed. Create the Realtime Database in the Firebase console (menu “Databases & Storage”, “Realtime Database”), then paste the address that is shown above its data. It ends in firebasedatabase.app or firebaseio.com.'
+      : 'No address of a Firebase Realtime Database was found in this text. It ends in firebasedatabase.app or firebaseio.com.');
+  }
+
+  const newCode = () => random(24);
+
+  /** The access rules for the owner of the database to paste into Firebase */
+  function rules(code) {
+    const no = { '.validate': false };
+    const id = '[a-z][a-z0-9][a-z0-9]';
+    const text = (length) => ({ '.validate': `newData.isString() && newData.val().length <= ${length}` });
+    const number = { '.validate': 'newData.isNumber()' }, yes = { '.validate': 'newData.isBoolean()' };
+    const ref = { '.validate': `newData.isString() && newData.val().matches(/^${id}$/)` };
+    // A validate rule on $id itself would not be enough: it has to hold for the name of the entry.
+    const named = (fields) => ({ '.validate': `$key.matches(/^${id}$/)`, ...fields, $other: no });
+    const row = { day: ref, room: ref, pos: number };
+    for (const [f, v] of Object.entries(E.newRow('3x3'))) row[f] = f === 'title' ? text(200) : v === null && f !== 'earliest' ? number : text(40);
+    const codeOf = "newData.parent().parent().child('codes').child($id).val()";
+    return JSON.stringify({
+      rules: {
+        codes: { $id: { '.write': `newData.val() === '${code}' || newData.val() === '${code}:end'` } },
+        live: {
+          $id: {
+            '.read': true,
+            '.write': `newData.child('v').isNumber() ? (data.exists() || ${codeOf} === '${code}') : (!newData.exists() && ${codeOf} === '${code}:end')`,
+            v: number, name: text(200), startDate: text(10), fixedSeating: yes, extraTime: number, settings: text(4000),
+            seen: { $key: { '.validate': `$key.matches(/^${id}$/) && newData.isNumber()` } },
+            rooms: { $key: named({ pos: number, name: text(200), timers: number, stages: number }) },
+            days: { $key: named({ pos: number, start: { $room: { '.validate': `$room.matches(/^${id}$/) && newData.isString() && newData.val().length <= 5` } } }) },
+            rows: { $key: named(row) },
+            $other: no,
+          },
+        },
+      },
+    }, null, 2);
+  }
+
+  // ---- starting and ending ------------------------------------------------------------------
+
+  class Refused extends Error {}
+
+  async function send(db, path, patch) {
+    const res = await fetch(address(db, path), { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) });
+    if (res.ok) return;
+    let reason = '';
+    try { reason = (await res.json()).error; } catch { /* no details */ }
+    const error = res.status >= 500 || res.status === 429 ? Error : Refused; // the first kind is worth another try
+    throw new error(reason || `The database answered with error ${res.status}`);
+  }
+
+  /** Makes the reasons understandable for whoever set up the database */
+  async function asOrganiser(action) {
+    try { return await action(); } catch (e) {
+      if (!(e instanceof Refused)) throw new Error('The database cannot be reached. Check the internet connection and the address in the live editing setup.');
+      if (/permission/i.test(e.message)) throw new Error('The database refused this. Check that the access rules from the live editing setup are published in Firebase, with the current organiser code. New rules can take a few minutes to work.');
+      throw new Error(`The database refused this: ${e.message}`);
+    }
+  }
+
+  async function start({ db, code }, flat) {
+    const id = random(22);
+    const patch = { [`codes/${id}`]: code, [`live/${id}/v`]: FORMAT };
+    for (const [path, v] of Object.entries(flat)) patch[`live/${id}/${path}`] = v;
+    await asOrganiser(() => send(db, '', patch));
+    return { db, id };
+  }
+
+  const end = ({ code }, { db, id }) => asOrganiser(() => send(db, '', { [`codes/${id}`]: `${code}:end`, [`live/${id}`]: null }));
+
+  /** Starts and ends an empty schedule, to see whether address, rules and code fit together */
+  async function test(setup) {
+    await end(setup, await start(setup, F.flatten(E.newCompetition())));
+  }
+
+  // ---- taking part ---------------------------------------------------------------------------
+
+  /**
+   * The connection to one schedule. Calls
+   *   on.data(flat)        whenever the schedule is different from before
+   *   on.state(text)       'connecting', 'live', 'sending' or 'offline'
+   *   on.refused(message)  if a change was not accepted; on.data follows with the state without it
+   *   on.gone(message)     if there is no such schedule (any more); the connection is closed then
+   *
+   * `shadow` is what the database has told us. Own changes are laid over it until they come back
+   * from there: with each change we write a number to seen/<client>, and as soon as we read it, the
+   * change is part of `shadow`. So a change of somebody else never shows our old values for a moment.
+   */
+  class Session {
+    constructor(target, on) {
+      Object.assign(this, { target, on, shadow: {}, loaded: false, sent: [], outbox: {}, busy: false, closed: false, number: 0, client: F.newId() });
+      this.wake = () => this.connect();
+      if (root.addEventListener) root.addEventListener('online', this.wake);
+      this.connect();
+    }
+
+    close() {
+      this.closed = true;
+      if (root.removeEventListener) root.removeEventListener('online', this.wake);
+      this.hangUp();
+      clearTimeout(this.retrySend);
+    }
+
+    hangUp() {
+      if (this.source) this.source.close();
+      this.source = null;
+      clearTimeout(this.watchdog);
+      clearTimeout(this.retryConnect);
+    }
+
+    connect() {
+      if (this.closed) return;
+      this.hangUp();
+      this.connected = false;
+      this.report();
+      const source = this.source = new EventSource(address(this.target.db, `live/${this.target.id}`));
+      // The server says "keep-alive" every 30 seconds. Silence means that the connection is dead,
+      // for example after the computer was asleep.
+      const alive = () => {
+        clearTimeout(this.watchdog);
+        this.watchdog = setTimeout(() => this.connect(), 75000);
+      };
+      const listen = (type, action) => source.addEventListener(type, (e) => { if (source === this.source) { alive(); action(e); } });
+      alive();
+      listen('keep-alive', () => {});
+      listen('put', (e) => { const { path, data } = JSON.parse(e.data); this.receive([[path, data]]); });
+      listen('patch', (e) => { const { path, data } = JSON.parse(e.data); this.receive(Object.entries(data).map(([p, v]) => [`${path}/${p}`, v])); });
+      listen('cancel', () => this.gone('You no longer have access to this schedule.'));
+      source.addEventListener('error', () => {
+        if (source !== this.source) return;
+        this.connected = false;
+        this.report();
+        // The browser tries again by itself, unless the server has answered with an error.
+        if (source.readyState === 2) this.diagnose();
+      });
+    }
+
+    async diagnose() {
+      this.hangUp();
+      try {
+        const res = await fetch(address(this.target.db, `live/${this.target.id}/v`));
+        if (this.closed) return;
+        if (res.status === 401 || res.status === 403 || res.status === 404) return this.gone('The database does not allow to open this schedule. Its owner may have changed or removed it.');
+      } catch { /* not reachable: try again */ }
+      if (!this.closed && !this.source) this.retryConnect = setTimeout(() => this.connect(), 4000);
+    }
+
+    receive(changes) {
+      const old = this.loaded ? this.view() : null;
+      for (const [path, data] of changes) {
+        const at = path.split('/').filter(Boolean).join('/');
+        for (const p of Object.keys(this.shadow)) if (!at || p === at || p.startsWith(at + '/')) delete this.shadow[p];
+        const put = (p, v) => {
+          if (v === null || v === undefined) return;
+          if (typeof v === 'object') for (const [k, x] of Object.entries(v)) put(p ? `${p}/${k}` : k, x);
+          else this.shadow[p] = v;
+        };
+        put(at, data);
+      }
+      if (!('v' in this.shadow)) return this.gone(this.loaded ? 'This live schedule was ended by its organiser.' : 'This live schedule does not exist (any more).');
+      if (this.shadow.v > FORMAT) return this.gone('This live schedule was made with a newer version of the planner. Reload the page, or get the current version.');
+      this.connected = this.loaded = true;
+      const seen = this.shadow[`seen/${this.client}`] || 0;
+      this.sent = this.sent.filter((s) => s.number > seen);
+      const now = this.view();
+      if (!old || F.diff(old, now)) this.on.data(now);
+      this.report();
+      this.flush();
+    }
+
+    view() {
+      let flat = {};
+      for (const [p, v] of Object.entries(this.shadow)) if (p !== 'v' && !p.startsWith('seen/')) flat[p] = v;
+      for (const s of this.sent) flat = F.apply(flat, s.patch);
+      return F.apply(flat, this.outbox);
+    }
+
+    unsent() { return this.busy || Object.keys(this.outbox).length > 0; }
+
+    report() { this.on.state(!this.connected ? (this.loaded ? 'offline' : 'connecting') : this.unsent() ? 'sending' : 'live'); }
+
+    send(patch) {
+      Object.assign(this.outbox, patch);
+      this.report();
+      this.flush();
+    }
+
+    /** One message at a time, so that changes arrive in order. What is added meanwhile goes into the next one. */
+    async flush() {
+      if (this.busy || this.closed || !this.connected || !Object.keys(this.outbox).length) return;
+      const message = { patch: this.outbox, number: this.number = Math.max(this.number + 1, Date.now()) };
+      this.outbox = {};
+      this.sent.push(message);
+      this.busy = true;
+      let again = 0, refused = null;
+      try {
+        await send(this.target.db, `live/${this.target.id}`, { ...message.patch, [`seen/${this.client}`]: message.number });
+      } catch (e) {
+        this.sent = this.sent.filter((s) => s !== message);
+        if (e instanceof Refused) refused = e.message;
+        else { this.outbox = { ...message.patch, ...this.outbox }; again = 3000; }
+      }
+      this.busy = false;
+      if (this.closed) return;
+      if (refused !== null) {
+        this.on.refused(refused);
+        this.on.data(this.view());
+      }
+      this.report();
+      clearTimeout(this.retrySend);
+      if (again) this.retrySend = setTimeout(() => this.flush(), again);
+      else this.flush();
+    }
+
+    gone(message) {
+      if (this.closed) return;
+      this.close();
+      this.on.gone(message);
+    }
+  }
+
+  const join = (target, on) => new Session(target, on);
+
+  root.Live = { link, parseLink, setupText, parseSetup, newCode, rules, start, end, test, join };
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+</script>
+<script>
 /* The user interface. All calculations are in engine.js, all file formats in exporters.js. */
 (function () {
   'use strict';
-  const E = globalThis.Engine, X = globalThis.Exporters, ICONS = globalThis.EventIcons, S = globalThis.Share;
+  const E = globalThis.Engine, X = globalThis.Exporters, ICONS = globalThis.EventIcons, S = globalThis.Share,
+    F = globalThis.Flat, L = globalThis.Live;
   const $ = (id) => document.getElementById(id);
   const DRAFT_KEY = 'wca-schedule-planner-draft';
 
@@ -1196,7 +1676,7 @@ globalThis.EventIcons = [
   let bindings = [];                    // functions that bring the visible fields up to date
   const unreadable = new Map();         // field key -> message, for text that is not a valid value
   const openDetails = new Set();
-  let nextId = 1;
+  let editing = null;                   // key of the text field in which something is being typed
   let settingsOpen = false;
 
   // ---- small helpers ---------------------------------------------------------------
@@ -1227,20 +1707,39 @@ globalThis.EventIcons = [
 
   // ---- undo ------------------------------------------------------------------------
 
-  let history = [E.serialize(comp)], position = 0;
+  let base = F.flatten(comp);           // the competition after the last finished change
+  let undone = [], done = [];           // changes as made by Flat.diff
 
-  function snapshot() {
-    const text = E.serialize(comp);
-    if (text === history[position]) return;
-    history = history.slice(Math.max(0, position - 99), position + 1);
-    history.push(text);
-    position = history.length - 1;
+  function forgetChanges() {
+    base = F.flatten(comp);
+    undone = [];
+    done = [];
   }
+
+  /** Call when a change is finished, not for every key that is pressed */
+  function snapshot() {
+    const change = moveOn();
+    if (!change) return;
+    done = [...done.slice(-99), change];
+    undone = [];
+  }
+
+  function moveOn() {
+    const now = F.flatten(comp), change = F.diff(base, now);
+    base = now;
+    if (change && session) session.send(F.values(change));
+    return change;
+  }
+
+  /** Only touches what is still as the change left it, so nobody else's later changes are lost */
   function travel(step) {
     snapshot();
-    if (!history[position + step]) return;
-    position += step;
-    comp = E.deserialize(history[position]);
+    const [from, to] = step < 0 ? [done, undone] : [undone, done];
+    if (!from.length) return;
+    comp = F.unflatten(F.applyWhereUnchanged(base, F.invert(from.pop())));
+    const change = moveOn();
+    if (change) to.push(change);
+    else toast('Nothing changed: somebody else has edited this since.');
     render();
   }
 
@@ -1270,7 +1769,9 @@ globalThis.EventIcons = [
     if (!['text', 'limit', 'cutoff', 'clock'].includes(kind)) el.inputMode = 'decimal';
     const show = () => { el.value = target[field] === null ? '' : k.show(target[field]); };
     show();
+    if (kind === 'text') el.maxLength = 200;
     el.addEventListener('input', () => {
+      editing = key;
       const t = kind === 'text' ? el.value : el.value.trim();
       unreadable.delete(key);
       if (kind !== 'text' && t === '') {
@@ -1285,8 +1786,16 @@ globalThis.EventIcons = [
       refresh();
     });
     // Leaving the field shows the value the way it was understood, e.g. 2,5 -> 2:30
-    el.addEventListener('change', () => { if (!unreadable.has(key)) show(); snapshot(); refresh(); });
+    const finish = () => {
+      if (rendering) return;
+      editing = null;
+      snapshot();
+      refresh();
+    };
+    el.addEventListener('change', finish);
+    el.addEventListener('blur', () => { if (editing === key) finish(); }); // after render() there is no "change"
     bindings.push((marks) => {
+      if (editing !== key && !unreadable.has(key)) show();
       const p = typeof placeholder === 'function' ? placeholder() : placeholder;
       const mark = unreadable.has(key) ? 'error' : marks.get(key);
       el.placeholder = mark === 'error' && !p ? 'required' : p || '';
@@ -1303,6 +1812,7 @@ globalThis.EventIcons = [
     el.value = target[field];
     el.addEventListener('change', () => { target[field] = el.value; snapshot(); (onchange || refresh)(); });
     bindings.push((marks) => {
+      if (el.value !== target[field]) el.value = target[field];
       options.forEach(([, text], i) => { if (typeof text === 'function') el.options[i].textContent = text(); });
       el.classList.toggle('error', marks.get(key) === 'error');
     });
@@ -1322,11 +1832,12 @@ globalThis.EventIcons = [
 
   function renderGeneral() {
     const date = h('input', { type: 'date', value: comp.startDate, data: { key: 'startDate' }, onchange: () => { comp.startDate = date.value; snapshot(); refresh(); } });
-    const fixed = { v: comp.fixedSeating ? 'yes' : 'no' };
+    bindings.push(() => { if (date !== document.activeElement) date.value = comp.startDate; });
+    const fixed = { get v() { return comp.fixedSeating ? 'yes' : 'no'; }, set v(value) { comp.fixedSeating = value === 'yes'; } };
     $('general').replaceChildren(
       field('Competition name', input(comp, 'name', 'text', { key: 'name', label: 'Competition name' }), { required: true }),
       field('First day', date, { title: 'Optional. Used to show the date of each day.' }),
-      field('Fixed seating', select(fixed, 'v', [['no', 'No'], ['yes', 'Yes']], { key: 'fixedSeating', label: 'Fixed seating', onchange: () => { comp.fixedSeating = fixed.v === 'yes'; snapshot(); refresh(); } }),
+      field('Fixed seating', select(fixed, 'v', [['no', 'No'], ['yes', 'Yes']], { key: 'fixedSeating', label: 'Fixed seating' }),
         { title: 'Everybody keeps the same station for the whole group. Faster, but needs one judge per competitor.' }),
       field('Extra min. per round', input(comp, 'extraTime', 'signed', { key: 'extraTime', label: 'Extra minutes per round', placeholder: '0', fallback: 0 }),
         { title: 'Added to every round of every event. May be negative.' }),
@@ -1393,7 +1904,10 @@ globalThis.EventIcons = [
   function startField(plan, di, pi) {
     const key = `${di}.${pi}.start`;
     const start = h('input', { type: 'time', value: plan.start, data: { key }, onchange: () => { plan.start = start.value; snapshot(); refresh(); } });
-    bindings.push((marks) => start.classList.toggle('error', marks.has(key)));
+    bindings.push((marks) => {
+      if (start !== document.activeElement) start.value = plan.start;
+      start.classList.toggle('error', marks.has(key));
+    });
     return h('label', {}, 'Starts at', start);
   }
 
@@ -1402,7 +1916,7 @@ globalThis.EventIcons = [
     const label = `Add to day ${di + 1}` + (several() ? `, ${E.roomName(comp, pi)}` : '');
     const add = itemOptions(h('select', { 'aria-label': label, data: { key: `${di}.${pi}.add` } }, h('option', { value: '' }, '+ Add event or activity…')));
     add.addEventListener('change', () => {
-      const row = withId(E.newRow(add.value));
+      const row = E.newRow(add.value);
       plan.rows.push(row);
       structure();
       const first = document.querySelector(`[data-row="${row.id}"] input`);
@@ -1605,26 +2119,34 @@ globalThis.EventIcons = [
 
   // ---- keeping the page up to date ---------------------------------------------------------
 
-  const withId = (row) => { row.id = nextId++; return row; };
-
   /** Call after rows or days were added, moved or removed */
   function structure() {
     snapshot();
     render();
   }
 
+  let rendering = false;
   function render() {
-    const focused = document.activeElement && document.activeElement.dataset.key;
-    for (const plan of allPlans()) for (const row of plan.rows) if (!row.id) withId(row);
+    const active = document.activeElement, focused = active && active.dataset.key;
+    // Somebody else's change must not throw away what is being typed.
+    const typed = focused && editing === focused ? { text: active.value, from: active.selectionStart, to: active.selectionEnd } : null;
+    editing = null;
+    rendering = true;
     bindings = [];
     unreadable.clear();
     result = E.compute(comp);
     renderGeneral();
     $('days').replaceChildren(...comp.days.map(renderDay));
     renderSettings();
+    rendering = false;
     refresh();
     const el = focused && byKey(focused);
     if (el) el.focus();
+    if (el && typed) {
+      el.value = typed.text;
+      el.setSelectionRange(typed.from, typed.to);
+      el.dispatchEvent(new Event('input'));
+    }
   }
 
   const byKey = (key) => document.querySelector(`[data-key="${CSS.escape(key)}"]`);
@@ -1647,13 +2169,14 @@ globalThis.EventIcons = [
     for (const update of bindings) update(marks);
     renderIssues();
     renderEvents();
-    const dirty = isDirty();
-    $('file-state').textContent = (fileName || 'New competition') + (dirty ? ' – unsaved changes' : '');
+    const dirty = !session && isDirty();
+    $('file-state').textContent = session ? LIVE_STATES[liveState] : (fileName || 'New competition') + (dirty ? ' – unsaved changes' : '');
+    $('file-state').className = session ? `live ${liveState}` : '';
     document.title = (dirty ? '• ' : '') + (comp.name.trim() || 'New competition') + ' – WCA Schedule Planner';
     $('save-as').hidden = !fileHandle;
-    $('undo').disabled = position === 0 && E.serialize(comp) === history[0];
-    $('redo').disabled = position >= history.length - 1;
-    storeDraft();
+    $('undo').disabled = !done.length && !F.diff(base, F.flatten(comp));
+    $('redo').disabled = !undone.length;
+    if (session) rememberLive(); else storeDraft();
   }
 
   /** Everything to show in the list, including text that could not be understood */
@@ -1691,7 +2214,7 @@ globalThis.EventIcons = [
   }
 
   function jumpTo(key) {
-    const id = +key.split('.')[0];
+    const id = key.split('.')[0];
     if (!byKey(key) && allPlans().some((p) => p.rows.some((r) => r.id === id))) { openDetails.add(id); render(); }
     if (key.startsWith('settings.')) $('settings').firstChild.open = true;
     const el = byKey(key);
@@ -1710,6 +2233,21 @@ globalThis.EventIcons = [
     try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ text: E.serialize(comp), savedText, fileName })); } catch { /* ignore */ }
   }
 
+  const readDraft = () => JSON.parse(localStorage.getItem(DRAFT_KEY));
+  function loadDraft(draft) {
+    load(draft.text, draft.fileName, null);
+    savedText = E.serialize(E.deserialize(draft.savedText)); // may come from an older version
+  }
+
+  /** The own schedule that is put aside while editing live, if it is not saved to a file */
+  function unsavedDraft() {
+    try {
+      const draft = readDraft(), own = E.deserialize(draft.text), text = E.serialize(own);
+      if (text === E.serialize(E.deserialize(draft.savedText)) || text === E.serialize(comp)) return null;
+      return { draft, name: own.name.trim() || 'without a name' };
+    } catch { return null; }
+  }
+
   function download(name, data, mime) {
     const url = URL.createObjectURL(new Blob([data], { type: mime }));
     h('a', { href: url, download: name }).click();
@@ -1717,17 +2255,22 @@ globalThis.EventIcons = [
   }
 
   function load(text, name, handle) {
-    comp = E.deserialize(text); // throws if it is not one of our files
+    const loaded = E.deserialize(text); // throws if it is not one of our files
+    closeLive();
+    comp = loaded;
     savedText = E.serialize(comp);
     fileName = name;
     fileHandle = handle;
-    history = [savedText];
-    position = 0;
+    forgetChanges();
     openDetails.clear();
     render();
   }
 
-  const mayDiscard = () => !isDirty() || confirm('There are unsaved changes. Continue and lose them?');
+  function mayDiscard() {
+    if (!session) return !isDirty() || confirm('There are unsaved changes. Continue and lose them?');
+    const own = unsavedDraft(); // the live schedule itself stays in the database
+    return !own || confirm(`You still have an unsaved schedule of your own, “${own.name}”. Continue and lose it?`);
+  }
   const PICKER = { types: [{ description: 'Competition schedule', accept: { 'application/json': ['.json'] } }] };
 
   async function open() {
@@ -1790,27 +2333,40 @@ globalThis.EventIcons = [
   async function share() {
     if (!S.supported()) return alert('This browser is too old to create links. Please update it, or save the schedule and send the file.');
     if (!mayDropUnreadable()) return;
-    let link;
-    try { link = `${SITE}#s=${await S.pack(comp)}`; } catch (e) { return alert(e.message); }
-    $('share-link').value = link;
-    $('share-long').hidden = link.length <= 1900;
-    $('share-copy').textContent = 'Copy link';
-    $('share-dialog').showModal();
-    $('share-link').select();
+    let copy;
+    try { copy = `${SITE}#s=${await S.pack(comp)}`; } catch (e) { return alert(e.message); }
+    const recent = session ? [] : readLive().recent;
+    $('share-live').replaceChildren(...liveSection());
+    $('share-recent').replaceChildren(...(recent.length ? [h('h3', {}, 'Your live schedules'),
+      h('ul', {}, ...recent.map((r) => h('li', {}, h('button', { type: 'button', class: 'link', onclick: () => { $('share-dialog').close(); joinLive(r); } }, r.name || 'Without a name'))))] : []));
+    $('share-copy-link').replaceChildren(linkField('share', copy));
+    $('share-long').hidden = copy.length <= 1900;
+    if (!$('share-dialog').open) $('share-dialog').showModal();
   }
 
-  // The link is ready before the click: Safari does not allow waiting between click and copying.
-  async function copyLink() {
-    let copied = true;
-    try { await navigator.clipboard.writeText($('share-link').value); } catch {
-      $('share-link').select();
-      copied = document.execCommand('copy');
-    }
-    $('share-copy').textContent = copied ? 'Copied ✓' : 'Press Ctrl+C to copy';
+  function copyButton(id, text, get, label = 'Copy') {
+    const button = h('button', { type: 'button', id }, label);
+    // What is copied has to be ready before the click: Safari does not allow waiting in between.
+    button.addEventListener('click', async () => {
+      let copied = true;
+      try { await navigator.clipboard.writeText(get()); } catch {
+        if (text) text.select();
+        copied = !!text && document.execCommand('copy');
+      }
+      button.textContent = copied ? 'Copied ✓' : 'Press Ctrl+C to copy';
+    });
+    return button;
+  }
+
+  function linkField(id, url) {
+    const text = h('input', { type: 'text', id: `${id}-link`, value: url, readOnly: true, 'aria-label': 'Link' });
+    text.addEventListener('focus', () => text.select());
+    return h('div', { class: 'copy' }, text, copyButton(`${id}-copy`, text, () => url, 'Copy link'));
   }
 
   /** Opens the schedule in the address, if there is one */
   async function openLink() {
+    if (location.hash.startsWith('#live=')) return openLive();
     const m = LINK.exec(location.hash);
     if (!m) return;
     // Without it, reloading the page would bring the original back and drop later changes.
@@ -1818,14 +2374,255 @@ globalThis.EventIcons = [
     if (!S.supported()) return alert('This browser is too old to open this link. Please update it.');
     try {
       const text = E.serialize(E.deserialize(await S.unpack(m[1])));
-      if (text === E.serialize(comp) && !unreadable.size) return;
-      if (isDirty() && !confirm('The link contains a schedule, but you have unsaved changes in your own. Open the one from the link and lose your changes?')) return;
+      if (!session && text === E.serialize(comp) && !unreadable.size) return;
+      if (!mayDiscard()) return;
       load(text, 'Opened from a link', null);
       toast('Schedule opened from the link. This is your own copy; save it to keep it.');
     } catch (e) {
       alert(`The schedule in this link could not be opened.\n\n${e.message}`);
     }
   }
+
+  // ---- live editing --------------------------------------------------------------------------------
+
+  const LIVE_KEY = 'wca-schedule-planner-live';
+  const LIVE_STATES = {
+    connecting: '● Live – connecting…', live: '● Live – everything is saved online', sending: '● Live – saving…',
+    offline: '○ Live – no connection. Your changes are sent as soon as it is back.',
+  };
+  // While a live schedule is open, `session` is the connection to it. The own schedule waits in the draft.
+  let session = null, opening = null, liveState = 'connecting';
+
+  /** { setup: { db, code, shared } or null, recent: [{ db, id, name }] }, kept in this browser only */
+  function readLive() {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(LIVE_KEY)) || {}; } catch { /* nothing usable */ }
+    return { setup: saved.setup || null, recent: Array.isArray(saved.recent) ? saved.recent : [] };
+  }
+  function writeLive(changes) {
+    try { localStorage.setItem(LIVE_KEY, JSON.stringify({ ...readLive(), ...changes })); } catch { /* not allowed here */ }
+  }
+
+  const same = (a, b) => a.db === b.db && a.id === b.id;
+  function rememberLive() {
+    const { db, id } = session.target, name = comp.name.trim(), { recent } = readLive();
+    if (recent[0] && same(recent[0], session.target) && recent[0].name === name) return;
+    writeLive({ recent: [{ db, id, name }, ...recent.filter((r) => !same(r, session.target))].slice(0, 20) });
+  }
+  const forgetLive = (target) => writeLive({ recent: readLive().recent.filter((r) => !same(r, target)) });
+
+  function liveSection() {
+    const { setup } = readLive();
+    const button = (label, onclick, cls = '') => h('button', { type: 'button', class: cls, onclick }, label);
+    if (session) {
+      return [h('p', {}, 'You are editing this schedule live. Everyone with this link can change it, and everyone sees the changes.'),
+        linkField('live', SITE + L.link(session.target)),
+        h('div', { class: 'buttons' }, button('Leave', leaveLive), setup && setup.db === session.target.db ? button('End for everyone…', endLive) : null)];
+    }
+    if (!setup) {
+      return [h('p', {}, 'Several people can change the schedule at the same time. Whoever starts this needs a free Firebase database, which is set up once. Everyone else only needs the link.'),
+        h('div', { class: 'buttons' }, button('Set up live editing…', openSetup))];
+    }
+    return [h('p', {}, 'Everyone with the link can change the schedule, and everyone sees the changes.'),
+      h('div', { class: 'buttons' }, button('Start live editing', startLive, 'primary'), button('Setup…', openSetup))];
+  }
+
+  async function startLive(e) {
+    const button = e.target;
+    button.disabled = true;
+    button.textContent = 'Starting…';
+    try {
+      const target = await L.start(readLive().setup, F.flatten(comp));
+      const text = E.serialize(comp), file = [fileName, fileHandle];
+      savedText = text; // it is online now, so the draft no longer counts as unsaved work
+      storeDraft();
+      await joinLive(target);
+      [fileName, fileHandle] = file;
+      refresh();
+      share();
+    } catch (error) {
+      alert(error.message);
+      share();
+    }
+  }
+
+  function openLive() {
+    const target = L.parseLink(location.hash);
+    if (target) joinLive(target);
+    else {
+      window.history.replaceState(null, '', location.pathname + location.search);
+      alert('This link to a live schedule is incomplete or damaged. Please ask for it again and make sure that it is copied completely.');
+    }
+  }
+
+  /** Resolves as soon as the schedule is shown */
+  function joinLive(target) {
+    if (session && same(session.target, target)) return Promise.resolve();
+    closeLive();
+    // The link stays in the address bar, so reloading or a bookmark lead back to the same schedule.
+    window.history.replaceState(null, '', L.link(target));
+    liveState = 'connecting';
+    toast('Opening the live schedule…');
+    return new Promise((resolve, reject) => {
+      let s = null;
+      s = opening = L.join(target, {
+        state: (state) => {
+          if (s && s !== session && s !== opening) return;
+          liveState = state;
+          if (s && s === session) refresh();
+        },
+        data: (flat) => {
+          if (s === session) return receive(flat);
+          opening = null;
+          session = s;
+          comp = F.unflatten(flat);
+          forgetChanges();
+          fileName = fileHandle = null;
+          openDetails.clear();
+          render();
+          toast('You are editing live. Everyone with the link sees your changes.');
+          resolve();
+        },
+        refused: (message) => toast(`A change could not be saved online and was undone: ${message}`),
+        gone: (message) => {
+          forgetLive(target);
+          if (s === session) {
+            $('share-dialog').close();
+            keepCopy();
+            alert(`${message}\n\nYou still have a copy of it here. Save it if you want to keep it.`);
+          } else {
+            closeLive();
+            alert(message);
+            reject(new Error(message));
+          }
+        },
+      });
+    }).catch(() => {});
+  }
+
+  /** Something came in from the others: show it, but keep what is being typed here */
+  function receive(flat) {
+    const typing = F.diff(base, F.flatten(comp));
+    const next = F.unflatten(flat);
+    const received = Object.fromEntries(Object.entries(F.flatten(next)).filter(([path]) => path in flat));
+    if (!F.diff(base, received)) return;
+    base = received;
+    const merged = typing ? F.unflatten(F.apply(F.flatten(next), F.values(typing))) : next;
+
+    // If only values have changed, the page can stay as it is. That does not disturb anybody
+    // who has just opened a list or is about to click something.
+    const shape = (c) => JSON.stringify([c.rooms.map((r) => r.id), c.days.map((d) => [d.id, d.rooms.map((p) => p.rows.map((r) => [r.id, r.item]))])]);
+    if (shape(merged) !== shape(comp)) {
+      comp = merged;
+      render();
+      return;
+    }
+    const { rooms, days, settings, ...general } = merged;
+    Object.assign(comp, general);
+    for (const [key, v] of Object.entries(settings)) {
+      if (typeof v === 'object') Object.assign(comp.settings[key], v);
+      else comp.settings[key] = v;
+    }
+    rooms.forEach((r, i) => Object.assign(comp.rooms[i], r));
+    days.forEach((d, i) => {
+      comp.days[i].pos = d.pos;
+      d.rooms.forEach((p, j) => {
+        comp.days[i].rooms[j].start = p.start;
+        p.rows.forEach((r, n) => Object.assign(comp.days[i].rooms[j].rows[n], r));
+      });
+    });
+    refresh();
+  }
+
+  function closeLive() {
+    if (!session && !opening) return;
+    for (const s of [session, opening]) if (s) s.close();
+    session = opening = null;
+    if (location.hash.startsWith('#live=')) window.history.replaceState(null, '', location.pathname + location.search);
+  }
+
+  /** Go on with the schedule on this computer only */
+  function keepCopy() {
+    const own = unsavedDraft(), text = E.serialize(comp);
+    closeLive();
+    if (own && !confirm(`Keep a copy of the live schedule here? It would replace your own unsaved schedule, “${own.name}”.\n\nOK: keep the copy\nCancel: go back to your own schedule`)) return loadDraft(own.draft), render();
+    load(text, 'Copy of a live schedule', null);
+    savedText = '';
+    refresh();
+  }
+
+  function leaveLive() {
+    snapshot();
+    if (session.unsent() && !confirm('Some of your changes have not been sent yet, the others would not get them. Leave anyway?')) return;
+    $('share-dialog').close();
+    keepCopy();
+  }
+
+  async function endLive() {
+    if (!confirm('End live editing for everyone? The schedule is removed from the database and the link stops working. Everyone who has it open keeps a copy.')) return;
+    const { target } = session;
+    try { await L.end(readLive().setup, target); } catch (e) { alert(e.message); } // session.gone does the rest
+  }
+
+  // The setup: everything is stored as soon as it is understood, there is no separate "Save".
+  function openSetup() {
+    $('share-dialog').close();
+    $('setup-text').value = '';
+    $('setup-error').hidden = true;
+    renderSetup();
+    $('setup-dialog').showModal();
+  }
+
+  function renderSetup() {
+    const { setup } = readLive();
+    $('setup-steps').hidden = $('setup-remove').hidden = !setup;
+    $('setup-result').textContent = '';
+    if (!setup) return;
+    $('setup-db').textContent = setup.db;
+    $('setup-own').hidden = !!setup.shared;
+    const rules = h('textarea', { id: 'setup-rules', readOnly: true, rows: 6, spellcheck: false, 'aria-label': 'Access rules', value: L.rules(setup.code) });
+    $('setup-rules-box').replaceChildren(rules, h('div', { class: 'buttons' }, copyButton('setup-rules-copy', rules, () => rules.value, 'Copy rules'),
+      h('button', { type: 'button', id: 'setup-new-code', title: 'If somebody has the setup text who should not have it', onclick: newCode }, 'New organiser code…')));
+    $('setup-friends').replaceChildren(copyButton('setup-text-copy', null, () => L.setupText(setup), 'Copy setup text'));
+  }
+
+  $('setup-text').addEventListener('input', () => {
+    const text = $('setup-text').value;
+    $('setup-error').hidden = true;
+    if (!text.trim()) return;
+    try {
+      const found = L.parseSetup(text), { setup } = readLive();
+      const known = setup && setup.db === found.db ? setup : null;
+      writeLive({ setup: found.code ? { ...found, shared: !(known && known.code === found.code && !known.shared) } : known || { ...found, code: L.newCode(), shared: false } });
+      renderSetup();
+    } catch (e) {
+      $('setup-error').textContent = e.message;
+      $('setup-error').hidden = false;
+    }
+  });
+
+  function newCode() {
+    if (!confirm('Create a new organiser code? The rules change, so you have to publish them in Firebase again. After that, setup texts you have given to friends no longer work. Links to live schedules are not affected.')) return;
+    writeLive({ setup: { ...readLive().setup, code: L.newCode() } });
+    renderSetup();
+  }
+
+  $('setup-test').addEventListener('click', async () => {
+    $('setup-result').className = 'muted';
+    $('setup-result').textContent = 'Testing…';
+    try {
+      await L.test(readLive().setup);
+      $('setup-result').textContent = '✓ Everything works. You can start live editing under “Share…”.';
+    } catch (e) {
+      $('setup-result').className = 'warning';
+      $('setup-result').textContent = e.message;
+    }
+  });
+  $('setup-remove').addEventListener('click', () => {
+    if (!confirm('Remove the setup from this browser? Your live schedules stay online and their links keep working, but you need the setup text to end them or to start new ones.')) return;
+    writeLive({ setup: null });
+    renderSetup();
+  });
 
   // ---- export ------------------------------------------------------------------------------------
 
@@ -1873,7 +2670,6 @@ globalThis.EventIcons = [
   $('redo').addEventListener('click', () => travel(1));
   $('export').addEventListener('click', openExport);
   $('share').addEventListener('click', share);
-  $('share-copy').addEventListener('click', copyLink);
   $('add-day').addEventListener('click', () => { comp.days.push({ rooms: comp.days.at(-1).rooms.map((p) => ({ start: p.start || '09:00', rows: [] })) }); structure(); });
   $('file-input').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); });
 
@@ -1887,13 +2683,15 @@ globalThis.EventIcons = [
     if (k === 'z' && !typing) { e.preventDefault(); travel(e.shiftKey ? 1 : -1); }
     if (k === 'y' && !typing) { e.preventDefault(); travel(1); }
   });
-  window.addEventListener('beforeunload', (e) => { if (isDirty()) e.preventDefault(); });
+  window.addEventListener('beforeunload', (e) => {
+    if (session) snapshot();
+    if (session ? session.unsent() : isDirty()) e.preventDefault();
+  });
 
   try {
-    const draft = JSON.parse(localStorage.getItem(DRAFT_KEY));
+    const draft = readDraft();
     if (draft) {
-      load(draft.text, draft.fileName, null);
-      savedText = E.serialize(E.deserialize(draft.savedText)); // may come from an older version
+      loadDraft(draft);
       if (isDirty()) toast('Your unsaved work from last time was restored');
     }
   } catch { /* no usable draft */ }
