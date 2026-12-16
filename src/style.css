@@ -55,6 +55,12 @@ input::placeholder { color: var(--muted); opacity: .85; }
 .room .field { flex: 0 1 112px; }
 .room .field:has([data-key$=".name"]) { flex-basis: 170px; }
 
+#view-only { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 14px; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 9px; background: var(--soft); }
+#view-only span { flex: 1 1 320px; }
+#view-only input { width: 200px; }
+main :is(input, select):disabled { opacity: 1; color: inherit; background: none; border-color: transparent; cursor: default; }
+main .grip[draggable=false] { visibility: hidden; }
+
 .issues { margin-bottom: 14px; border-radius: 9px; padding: 10px 14px; background: var(--soft); }
 .issues.error { background: var(--bad-bg); }
 .issues.warn { background: var(--warn-bg); }
@@ -121,10 +127,16 @@ button.link { background: none; border: 0; padding: 2px 0; color: var(--accent);
 textarea { font: 12px/1.4 ui-monospace, monospace; width: 100%; color: inherit; background: var(--field); border: 1px solid var(--line); border-radius: 5px; padding: 6px 7px; resize: vertical; }
 .copy { display: flex; gap: 8px; }
 .copy button { white-space: nowrap; }
+.copy + .field { margin-top: 12px; }
 dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog fieldset { border: 0; padding: 0; margin: 14px 0; display: grid; gap: 7px; }
 dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
 .check, dialog fieldset label { display: flex; gap: 8px; align-items: center; }
+#history-list { max-height: 60vh; overflow: auto; border-bottom: 1px solid var(--line); }
+#history-list h3 { position: sticky; top: 0; margin: 0; padding: 10px 0 5px; background: var(--panel); }
+.version { display: grid; grid-template-columns: 46px 1fr auto; gap: 10px; align-items: start; padding: 8px 4px 8px 0; border-top: 1px solid var(--line); }
+.version li { overflow-wrap: anywhere; }
+.version button { padding: 3px 9px; }
 .buttons { display: flex; gap: 8px; margin-top: 18px; }
 .warning { margin-top: 12px; padding: 9px 12px; border-radius: 7px; background: var(--bad-bg); color: var(--bad); }
 #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 9px 16px; border-radius: 8px; opacity: 0; pointer-events: none; transition: opacity .2s; max-width: 90vw; z-index: 9; }

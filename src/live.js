@@ -4,14 +4,24 @@
  * Only the REST interface is used (fetch and EventSource), so Google's library is not needed.
  *
  * In the database:
- *   live/<id>/...    the schedule as in flat.js, plus v (format) and seen/<client> (see Session)
+ *   live/<id>/...    the schedule as in flat.js, plus v (format), seen/<client> (see Session) and
+ *                    n, the number of changes so far
+ *   log/<id>/e<...>  the last 1000 changes: n (number), t (time), by (name), c (the change as made by
+ *                    Flat.diff) and, if an older version was restored, to (its time)
  *   codes/<id>       the organiser code, needed to start or end a schedule. Nobody can read it.
  * Whoever knows an <id> can change that schedule. It is random, and ids cannot be listed.
  */
 (function (root) {
   'use strict';
   const E = root.Engine, F = root.Flat;
-  const FORMAT = 1;
+  const FORMAT = 2; // 1 had no log
+  const CHANGE_SIZE = 60000; // characters
+
+  // The log cannot grow without limit: the newest entry takes the place of the oldest one. The
+  // access rules only allow that for entries older than ten minutes, so if two people use the same
+  // number at the same moment, the second one is refused and tries again with the next number.
+  const entryKey = (n) => `e${String(n % 1000).padStart(3, '0')}`;
+  const entry = (n, by, change, to) => ({ n, t: { '.sv': 'timestamp' }, by, c: JSON.stringify(change), ...(to && { to }) });
 
   // ---- addresses, links and setup ---------------------------------------------------------
 
@@ -73,15 +83,23 @@
     const named = (fields) => ({ '.validate': `$key.matches(/^${id}$/)`, ...fields, $other: no });
     const row = { day: ref, room: ref, pos: number };
     for (const [f, v] of Object.entries(E.newRow('3x3'))) row[f] = f === 'title' ? text(200) : v === null && f !== 'earliest' ? number : text(40);
+    const log = {
+      '.write': "newData.exists() && (!data.exists() || data.child('t').val() < now - 600000) && newData.parent().parent().parent().child('live').child($id).child('v').isNumber()",
+      '.validate': "$entry.matches(/^e[0-9][0-9][0-9]$/) && newData.hasChildren(['n', 't', 'by', 'c'])",
+      n: number, t: { '.validate': 'newData.val() === now' }, to: number, c: text(CHANGE_SIZE),
+      by: { '.validate': 'newData.isString() && newData.val().length > 0 && newData.val().length <= 40' },
+      $other: no,
+    };
     const codeOf = "newData.parent().parent().child('codes').child($id).val()";
+    const ended = `!newData.exists() && ${codeOf} === '${code}:end'`;
     return JSON.stringify({
       rules: {
         codes: { $id: { '.write': `newData.val() === '${code}' || newData.val() === '${code}:end'` } },
         live: {
           $id: {
             '.read': true,
-            '.write': `newData.child('v').isNumber() ? (data.exists() || ${codeOf} === '${code}') : (!newData.exists() && ${codeOf} === '${code}:end')`,
-            v: number, name: text(200), startDate: text(10), fixedSeating: yes, extraTime: number, settings: text(4000),
+            '.write': `newData.child('v').isNumber() ? (data.exists() || ${codeOf} === '${code}') : (${ended})`,
+            v: number, n: number, name: text(200), startDate: text(10), fixedSeating: yes, extraTime: number, settings: text(4000),
             seen: { $key: { '.validate': `$key.matches(/^${id}$/) && newData.isNumber()` } },
             rooms: { $key: named({ pos: number, name: text(200), timers: number, stages: number }) },
             days: { $key: named({ pos: number, start: { $room: { '.validate': `$room.matches(/^${id}$/) && newData.isString() && newData.val().length <= 5` } } }) },
@@ -89,6 +107,7 @@
             $other: no,
           },
         },
+        log: { $id: { '.read': true, '.write': ended, $entry: log } },
       },
     }, null, 2);
   }
@@ -115,19 +134,19 @@
     }
   }
 
-  async function start({ db, code }, flat) {
+  async function start({ db, code }, flat, by) {
     const id = random(22);
-    const patch = { [`codes/${id}`]: code, [`live/${id}/v`]: FORMAT };
+    const patch = { [`codes/${id}`]: code, [`live/${id}/v`]: FORMAT, [`live/${id}/n`]: 0, [`log/${id}/${entryKey(0)}`]: entry(0, by, {}) };
     for (const [path, v] of Object.entries(flat)) patch[`live/${id}/${path}`] = v;
     await asOrganiser(() => send(db, '', patch));
     return { db, id };
   }
 
-  const end = ({ code }, { db, id }) => asOrganiser(() => send(db, '', { [`codes/${id}`]: `${code}:end`, [`live/${id}`]: null }));
+  const end = ({ code }, { db, id }) => asOrganiser(() => send(db, '', { [`codes/${id}`]: `${code}:end`, [`live/${id}`]: null, [`log/${id}`]: null }));
 
   /** Starts and ends an empty schedule, to see whether address, rules and code fit together */
   async function test(setup) {
-    await end(setup, await start(setup, F.flatten(E.newCompetition())));
+    await end(setup, await start(setup, F.flatten(E.newCompetition()), 'Test'));
   }
 
   // ---- taking part ---------------------------------------------------------------------------
@@ -145,7 +164,7 @@
    */
   class Session {
     constructor(target, on) {
-      Object.assign(this, { target, on, shadow: {}, loaded: false, sent: [], outbox: {}, busy: false, closed: false, number: 0, client: F.newId() });
+      Object.assign(this, { target, on, shadow: {}, loaded: false, sent: [], outbox: {}, about: {}, busy: false, closed: false, number: 0, count: 0, client: F.newId() });
       this.wake = () => this.connect();
       if (root.addEventListener) root.addEventListener('online', this.wake);
       this.connect();
@@ -225,9 +244,14 @@
       this.flush();
     }
 
+    /** The schedule as it is in the database */
+    stored() {
+      return Object.fromEntries(Object.entries(this.shadow).filter(([p]) => p !== 'v' && p !== 'n' && !p.startsWith('seen/')));
+    }
+
+    /** The same with our own changes that are still on their way */
     view() {
-      let flat = {};
-      for (const [p, v] of Object.entries(this.shadow)) if (p !== 'v' && !p.startsWith('seen/')) flat[p] = v;
+      let flat = this.stored();
       for (const s of this.sent) flat = F.apply(flat, s.patch);
       return F.apply(flat, this.outbox);
     }
@@ -236,8 +260,10 @@
 
     report() { this.on.state(!this.connected ? (this.loaded ? 'offline' : 'connecting') : this.unsent() ? 'sending' : 'live'); }
 
-    send(patch) {
+    /** `about`: { by } and, if this restores an older version, { to } */
+    send(patch, about) {
       Object.assign(this.outbox, patch);
+      Object.assign(this.about, about);
       this.report();
       this.flush();
     }
@@ -245,17 +271,33 @@
     /** One message at a time, so that changes arrive in order. What is added meanwhile goes into the next one. */
     async flush() {
       if (this.busy || this.closed || !this.connected || !Object.keys(this.outbox).length) return;
-      const message = { patch: this.outbox, number: this.number = Math.max(this.number + 1, Date.now()) };
+      const { outbox: patch, about } = this;
       this.outbox = {};
+      this.about = {};
+      const before = this.view(), change = F.diff(before, F.apply(before, patch));
+      if (!change) return this.report(); // somebody else has done the same
+      const message = { patch, number: this.number = Math.max(this.number + 1, Date.now()) };
+      const n = this.count = Math.max(this.count, this.shadow.n || 0) + 1;
       this.sent.push(message);
       this.busy = true;
-      let again = 0, refused = null;
+      let again = null, refused = null;
       try {
-        await send(this.target.db, `live/${this.target.id}`, { ...message.patch, [`seen/${this.client}`]: message.number });
+        const { db, id } = this.target, live = { ...patch, v: FORMAT, n, [`seen/${this.client}`]: message.number };
+        const log = entry(n, about.by, change, about.to);
+        if (log.c.length > CHANGE_SIZE) throw new Refused('Too much was changed at once.');
+        await send(db, '', {
+          ...Object.fromEntries(Object.entries(live).map(([p, v]) => [`live/${id}/${p}`, v])), [`log/${id}/${entryKey(n)}`]: log,
+        });
       } catch (e) {
         this.sent = this.sent.filter((s) => s !== message);
-        if (e instanceof Refused) refused = e.message;
-        else { this.outbox = { ...message.patch, ...this.outbox }; again = 3000; }
+        const last = e instanceof Refused ? await this.lastNumber() : 0, taken = last >= n;
+        if (e instanceof Refused && !taken) refused = e.message;
+        else {
+          if (taken) this.count = last;
+          this.outbox = { ...patch, ...this.outbox };
+          this.about = { ...about, ...this.about };
+          again = taken ? 0 : 3000;
+        }
       }
       this.busy = false;
       if (this.closed) return;
@@ -265,8 +307,20 @@
       }
       this.report();
       clearTimeout(this.retrySend);
-      if (again) this.retrySend = setTimeout(() => this.flush(), again);
+      if (again !== null) this.retrySend = setTimeout(() => this.flush(), again);
       else this.flush();
+    }
+
+    async lastNumber() {
+      try { return await (await fetch(address(this.target.db, `live/${this.target.id}/n`))).json() || 0; } catch { return 0; }
+    }
+
+    /** { log, now } for History.versions */
+    async history() {
+      const now = this.stored(); // first, so that the log has everything that is in it
+      const res = await fetch(address(this.target.db, `log/${this.target.id}`));
+      if (!res.ok) throw new Error(`The database answered with error ${res.status}`);
+      return { log: await res.json(), now };
     }
 
     gone(message) {

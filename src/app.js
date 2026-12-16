@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const E = globalThis.Engine, X = globalThis.Exporters, ICONS = globalThis.EventIcons, S = globalThis.Share,
-    F = globalThis.Flat, L = globalThis.Live;
+    F = globalThis.Flat, L = globalThis.Live, H = globalThis.History;
   const $ = (id) => document.getElementById(id);
   const DRAFT_KEY = 'wca-schedule-planner-draft';
 
@@ -61,15 +61,16 @@
     undone = [];
   }
 
-  function moveOn() {
+  function moveOn(about) {
     const now = F.flatten(comp), change = F.diff(base, now);
     base = now;
-    if (change && session) session.send(F.values(change));
+    if (change && session) session.send(F.values(change), { by: myName(), ...about });
     return change;
   }
 
   /** Only touches what is still as the change left it, so nobody else's later changes are lost */
   function travel(step) {
+    if (viewOnly()) return;
     snapshot();
     const [from, to] = step < 0 ? [done, undone] : [undone, done];
     if (!from.length) return;
@@ -344,7 +345,7 @@
       h('button', { class: 'icon', title: 'Move down', 'aria-label': 'Move down', disabled: last, data: { key: key('down') }, onclick: () => (ri < plan.rows.length - 1 ? moveRow(row, plan, ri + 2) : moveRow(row, plans[at + 1], 0)) }, '↓'),
       h('button', { class: 'icon', title: 'Remove', 'aria-label': 'Remove', onclick: () => { E.removeRow(comp, di, pi, ri); structure(); toast(`${row.item} removed. Use Undo to bring it back.`); } }, '✕'));
 
-    const grip = h('span', { class: 'grip', draggable: true, title: 'Drag to reorder' }, '⠿');
+    const grip = h('span', { class: 'grip', draggable: !viewOnly(), title: 'Drag to reorder' }, '⠿');
     const el = h('div', { class: 'row' + (event ? '' : ' activity'), data: { row: row.id } },
       h('div', { class: 'cols' }, grip, output(() => `${E.formatClock(out().start)} – ${E.formatClock(out().end)}`, 'time'), item, ...cells, buttons),
       openDetails.has(row.id) ? renderDetails(row, event, key, out, def) : null);
@@ -479,6 +480,7 @@
     renderSettings();
     rendering = false;
     refresh();
+    if (viewOnly()) for (const x of $('app').querySelectorAll(':is(#general, #days, #settings) :is(input, select, button):not([data-key$=".details"])')) x.disabled = true;
     const el = focused && byKey(focused);
     if (el) el.focus();
     if (el && typed) {
@@ -510,6 +512,9 @@
     renderEvents();
     renderStatus();
     $('save-as').hidden = !fileHandle;
+    $('history').hidden = !session;
+    $('view-only').hidden = !viewOnly();
+    $('add-day').disabled = viewOnly();
     $('undo').disabled = !done.length && !F.diff(base, F.flatten(comp));
     $('redo').disabled = !undone.length;
     if (session) rememberLive(); else storeDraft();
@@ -518,7 +523,7 @@
   /** Separate from refresh(), because it changes while rows are being added or removed */
   function renderStatus() {
     const dirty = !session && isDirty();
-    $('file-state').textContent = session ? LIVE_STATES[liveState] : (fileName || 'New competition') + (dirty ? ' – unsaved changes' : '');
+    $('file-state').textContent = session ? (viewOnly() && liveState === 'live' ? '● Live – view only' : LIVE_STATES[liveState]) : (fileName || 'New competition') + (dirty ? ' – unsaved changes' : '');
     $('file-state').className = session ? `live ${liveState}` : '';
     document.title = (dirty ? '• ' : '') + (comp.name.trim() || 'New competition') + ' – WCA Schedule Planner';
   }
@@ -735,17 +740,43 @@
     offline: '○ Live – no connection. Your changes are sent as soon as it is back.',
   };
   // While a live schedule is open, `session` is the connection to it. The own schedule waits in the draft.
-  let session = null, opening = null, liveState = 'connecting';
+  let session = null, opening = null, liveState = 'connecting', refusedBefore = false;
 
-  /** { setup: { db, code, shared } or null, recent: [{ db, id, name }] }, kept in this browser only */
+  /** { name, setup: { db, code, shared } or null, recent: [{ db, id, name }] }, kept in this browser only */
   function readLive() {
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem(LIVE_KEY)) || {}; } catch { /* nothing usable */ }
-    return { setup: saved.setup || null, recent: Array.isArray(saved.recent) ? saved.recent : [] };
+    return { name: typeof saved.name === 'string' ? saved.name : '', setup: saved.setup || null, recent: Array.isArray(saved.recent) ? saved.recent : [] };
   }
   function writeLive(changes) {
     try { localStorage.setItem(LIVE_KEY, JSON.stringify({ ...readLive(), ...changes })); } catch { /* not allowed here */ }
   }
+
+  // There are no accounts: everyone says who they are, so that the history shows who did what.
+  const cleanName = (text) => text.replace(/\s+/g, ' ').trim().slice(0, 40);
+  const myName = () => readLive().name;
+  const viewOnly = () => !!session && !myName();
+
+  function nameField() {
+    const el = h('input', { type: 'text', id: 'live-name', value: myName(), maxLength: 40, autocomplete: 'name' });
+    el.addEventListener('change', () => {
+      const name = cleanName(el.value);
+      if (!name) return void (el.value = myName());
+      const first = viewOnly();
+      writeLive({ name });
+      if (first) render();
+    });
+    return field('Your name, shown in the history', el);
+  }
+
+  $('view-only').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = cleanName($('view-only-name').value);
+    if (!name) return $('view-only-name').focus();
+    writeLive({ name });
+    render();
+    toast(`You can edit the schedule now, as ${name}.`);
+  });
 
   const same = (a, b) => a.db === b.db && a.id === b.id;
   function rememberLive() {
@@ -760,23 +791,27 @@
     const button = (label, onclick, cls = '') => h('button', { type: 'button', class: cls, onclick }, label);
     if (session) {
       return [h('p', {}, 'You are editing this schedule live. Everyone with this link can change it, and everyone sees the changes.'),
-        linkField('live', SITE + L.link(session.target)),
-        h('div', { class: 'buttons' }, button('Leave', leaveLive), setup && setup.db === session.target.db ? button('End for everyone…', endLive) : null)];
+        linkField('live', SITE + L.link(session.target)), nameField(),
+        h('div', { class: 'buttons' }, button('Leave', leaveLive), ...(setup && setup.db === session.target.db ? [button('End for everyone…', endLive), button('Setup…', openSetup)] : []))];
     }
     if (!setup) {
       return [h('p', {}, 'Several people can change the schedule at the same time. Whoever starts this needs a free Firebase database, which is set up once. Everyone else only needs the link.'),
         h('div', { class: 'buttons' }, button('Set up live editing…', openSetup))];
     }
-    return [h('p', {}, 'Everyone with the link can change the schedule, and everyone sees the changes.'),
+    return [h('p', {}, 'Everyone with the link can change the schedule, and everyone sees the changes.'), nameField(),
       h('div', { class: 'buttons' }, button('Start live editing', startLive, 'primary'), button('Setup…', openSetup))];
   }
 
   async function startLive(e) {
+    if (!myName()) {
+      toast('Please enter your name first');
+      return $('live-name').focus();
+    }
     const button = e.target;
     button.disabled = true;
     button.textContent = 'Starting…';
     try {
-      const target = await L.start(readLive().setup, F.flatten(comp));
+      const target = await L.start(readLive().setup, F.flatten(comp), myName());
       const text = E.serialize(comp), file = [fileName, fileHandle];
       savedText = text; // it is online now, so the draft no longer counts as unsaved work
       storeDraft();
@@ -816,7 +851,12 @@
           if (s && s === session) renderStatus();
         },
         data: (flat) => {
-          if (s === session) return receive(flat);
+          if (s === session) {
+            receive(flat);
+            clearTimeout(historyTimer);
+            if ($('history-dialog').open) historyTimer = setTimeout(showHistory, 1000);
+            return;
+          }
           opening = null;
           session = s;
           comp = F.unflatten(flat);
@@ -824,14 +864,20 @@
           fileName = fileHandle = null;
           openDetails.clear();
           render();
-          toast('You are editing live. Everyone with the link sees your changes.');
+          toast(myName() ? `You are editing live as ${myName()}. Everyone with the link sees your changes.` : 'You are viewing a live schedule. Enter your name to edit it.');
           resolve();
         },
-        refused: (message) => toast(`A change could not be saved online and was undone: ${message}`),
+        refused: (message) => {
+          if (!/permission/i.test(message)) return toast(`A change could not be saved online and was undone: ${message}`);
+          toast('The database refused a change, so it was undone.');
+          if (!refusedBefore) alert('The database refused your change, so it was undone.\n\nIf this happens with every change, its access rules are from an older version of the planner. Whoever set up the database has to copy the rules again (“Share…”, “Setup…”) and publish them in Firebase.');
+          refusedBefore = true;
+        },
         gone: (message) => {
           forgetLive(target);
           if (s === session) {
             $('share-dialog').close();
+            $('history-dialog').close();
             keepCopy();
             alert(`${message}\n\nYou still have a copy of it here. Save it if you want to keep it.`);
           } else {
@@ -922,6 +968,69 @@
     if (!confirm('End live editing for everyone? The schedule is removed from the database and the link stops working. Everyone who has it open keeps a copy.')) return;
     const { target } = session;
     try { await L.end(readLive().setup, target); } catch (e) { alert(e.message); } // session.gone does the rest
+  }
+
+  // The history: the database keeps the last changes, with the name and the time.
+  const PAGE = 50;
+  let historyTimer, shownVersions = PAGE;
+
+  function openHistory() {
+    shownVersions = PAGE;
+    $('history-list').replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
+    $('history-dialog').showModal();
+    showHistory();
+  }
+
+  async function showHistory() {
+    const from = session, box = $('history-list');
+    let versions;
+    try {
+      const { log, now } = await from.history();
+      versions = H.versions(log, now).reverse();
+    } catch (e) {
+      box.replaceChildren(h('p', { class: 'warning' }, `The history could not be loaded. ${e.message}`));
+      return;
+    }
+    if (from !== session || !$('history-dialog').open) return;
+    const day = (v) => new Date(v.time).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    const list = [];
+    versions.slice(0, shownVersions).forEach((v, i) => {
+      if (!i || day(v) !== day(versions[i - 1])) list.push(h('h3', {}, day(v)));
+      list.push(renderVersion(v, i === 0));
+    });
+    if (!versions.length) list.push(h('p', { class: 'muted' }, 'No changes yet.'));
+    if (versions.length > shownVersions) list.push(h('button', { type: 'button', onclick: () => { shownVersions += PAGE; showHistory(); } }, 'Show older changes'));
+    const top = box.scrollTop;
+    box.replaceChildren(...list);
+    box.scrollTop = top;
+  }
+
+  const clockTime = (t) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const fullTime = (t) => `${new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}, ${clockTime(t)}`;
+
+  function renderVersion(v, newest) {
+    const lines = H.describe(v.before, v.after), MAX = 8;
+    if (lines.length > MAX + 1) lines.splice(MAX, Infinity, `and ${lines.length - MAX} more changes`);
+    if (!lines.length) lines.push(F.diff(v.before, v.after) ? 'Order changed' : 'Live editing started');
+    if (v.to) lines.unshift(`Restored the version of ${fullTime(v.to)}`);
+    return h('div', { class: 'version' }, h('span', { class: 'time' }, clockTime(v.time)),
+      h('div', {}, h('strong', {}, v.by), h('ul', {}, ...lines.map((l) => h('li', {}, l)))),
+      newest ? h('span', { class: 'muted' }, 'Current') : viewOnly() ? null
+        : h('button', { type: 'button', title: 'Go back to the schedule as it was right after this change', onclick: () => restore(v) }, 'Restore'));
+  }
+
+  function restore(v) {
+    if (!confirm(`Go back to the schedule as it was on ${fullTime(v.time)}, after the change by ${v.by}?\n\nAll later changes are taken back, for everyone. They stay in the history, so you can return to them.`)) return;
+    $('history-dialog').close();
+    snapshot();
+    comp = F.unflatten(v.after);
+    const change = moveOn({ to: v.time });
+    if (change) {
+      done = [...done.slice(-99), change];
+      undone = [];
+    }
+    render();
+    toast(change ? `The version of ${fullTime(v.time)} is back. Use Undo to return.` : 'The schedule is already the same as this version.');
   }
 
   // The setup: everything is stored as soon as it is understood, there is no separate "Save".
@@ -1030,6 +1139,7 @@
   $('redo').addEventListener('click', () => travel(1));
   $('export').addEventListener('click', openExport);
   $('share').addEventListener('click', share);
+  $('history').addEventListener('click', openHistory);
   $('add-day').addEventListener('click', () => { comp.days.push({ rooms: comp.days.at(-1).rooms.map((p) => ({ start: p.start || '09:00', rows: [] })) }); structure(); });
   $('file-input').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFile(f); });
 

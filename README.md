@@ -31,7 +31,10 @@ to copy or pass on.
 - **Share → Send a copy** creates a link that contains the whole schedule. Whoever opens it gets their own
   copy to look at or change. The schedule is only in the link itself and is not uploaded anywhere.
 - **Share → Edit together live** lets several people change the same schedule at the same time. Only
-  the person who starts it needs a [setup](#host-live-editing); everyone else just opens the link.
+  the person who starts it needs a [setup](#host-live-editing); everyone else just opens the link. They
+  can look at the schedule right away and edit it after entering a name (no account needed).
+- **History** (while editing live) lists who changed what and when. **Restore** brings back the schedule as
+  it was after any of these changes. Restoring is a change like any other, so it can be undone too.
 - **Export schedule** writes xlsx, ods, pdf, csv, html or md, or prints.
 
 `examples/` contains the Kubkvarna 2022 example from the spreadsheet.
@@ -66,14 +69,19 @@ create your own, so nobody else can use up your space and you do not use anybody
 **3. Edit together**
 
 1. Open the schedule and click **Share… → Start live editing**.
-2. Send the link to the others. They need no account and no setup.
+2. Send the link to the others. They need no account and no setup, only a name before they can edit.
 3. When you are done, click **Share… → End for everyone…**. This removes the schedule from the database;
    everyone who has it open keeps a copy.
 
 **Good to know**
 
-- Everyone with the link can change the schedule, and can pass the link on. Save a file now and then as
-  a backup.
+- Everyone with the link can change the schedule, and can pass the link on.
+- The names are not checked: anybody can enter any name. They are there to keep an overview, not as a
+  protection.
+- The history keeps the last 1000 changes of each live schedule and is deleted with it when you end live
+  editing. Save a file now and then as a backup that does not depend on the database.
+- If the planner says that the database refused a change, its access rules may be from an older version of
+  the planner. Copy them again under **Share… → Setup…** and publish them in Firebase.
 - The rules contain a random **organiser code**. Only who has it can start or end live schedules in your
   database. Never publish the rules or the setup text.
 - Other organisers can set up their own database, or use yours: send them the text from
@@ -81,7 +89,8 @@ create your own, so nobody else can use up your space and you do not use anybody
   or browser, because the setup is only stored in the browser.
 - If the setup text gets into the wrong hands, click **New organiser code…** and publish the new rules.
   Links to live schedules keep working.
-- The schedules are stored in readable form, so the owner of the database can see them.
+- The schedules and the names in the history are stored in readable form, so the owner of the database can
+  see them.
 - The [free plan](https://firebase.google.com/pricing) allows 100 people at the same time, 1 GB of
   storage and 10 GB of downloads per month. Above that, Firebase stops the database until the next month;
   it costs nothing as long as you do not add a billing account.

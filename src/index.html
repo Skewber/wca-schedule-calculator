@@ -18,6 +18,7 @@
     <span class="gap"></span>
     <button id="undo" title="Undo">Undo</button>
     <button id="redo" title="Redo">Redo</button>
+    <button id="history" title="Who changed what, and going back to an earlier version" hidden>History…</button>
     <span class="gap"></span>
     <button id="share" title="Edit together live, or send a copy as a link">Share…</button>
     <button id="export" class="primary">Export schedule…</button>
@@ -26,6 +27,11 @@
 </header>
 
 <main id="app">
+  <form id="view-only" hidden>
+    <span><strong>You are viewing this schedule.</strong> To edit it, enter your name. Everyone with the link can see it next to your changes.</span>
+    <input type="text" id="view-only-name" maxlength="40" placeholder="Your name" aria-label="Your name" autocomplete="name">
+    <button class="primary">Start editing</button>
+  </form>
   <section class="panel" id="general"></section>
   <section class="issues" id="issues" aria-live="polite"></section>
   <div id="days"></div>
@@ -58,6 +64,15 @@
     <p>Whoever opens this link gets their own copy of the schedule as it is now. Your later changes are not included; create a new link for them.</p>
     <div id="share-copy-link"></div>
     <p id="share-long" class="muted" hidden>This is a long link. Some chat apps may cut it off; if so, save the schedule and send the file instead.</p>
+    <div class="buttons"><span class="gap"></span><button type="submit">Close</button></div>
+  </form>
+</dialog>
+
+<dialog id="history-dialog" class="wide">
+  <form method="dialog">
+    <h2>History</h2>
+    <p>The last 1000 changes, newest first. “Restore” brings back the schedule as it was right after that change.</p>
+    <div id="history-list"></div>
     <div class="buttons"><span class="gap"></span><button type="submit">Close</button></div>
   </form>
 </dialog>
@@ -96,6 +111,7 @@
 <script src="icons.js"></script>
 <script src="share.js"></script>
 <script src="flat.js"></script>
+<script src="history.js"></script>
 <script src="live.js"></script>
 <script src="app.js"></script>
 </body>
