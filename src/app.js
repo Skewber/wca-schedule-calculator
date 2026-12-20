@@ -93,6 +93,7 @@
     cutoff: { parse: (t) => (/^(0+|none|no|-)$/i.test(t) ? 0 : E.parseLimit(t)), show: (v) => (v === 0 ? 'none' : E.formatLimit(v)), error: 'must be a time such as 1:30 or 130 (1 min 30 s), or 0 for none' },
     factor: { parse: (t) => { const n = number(t); return n >= 0 && n < 1e4 ? n : NaN; }, show: (n) => trim(n, 4), error: 'must be a number' },
     percent: { parse: (t) => { const n = number(t.replace(/\s*%$/, '')); return n >= 0 && n <= 1000 ? n / 100 : NaN; }, show: (n) => trim(n * 100), error: 'must be a percentage' },
+    advance: { parse: E.parseAdvance, show: E.formatAdvance, error: 'must be a share such as 75% or a number such as 16 (top 16)' },
     clock: { parse: (t) => { const c = t.replace(/^(\d{1,2})(\d\d)$/, '$1:$2'); return E.parseClock(c) === null ? NaN : c.padStart(5, '0'); }, show: (t) => t, error: 'must be a time of day such as 13:30' },
     text: { parse: (t) => t, show: (t) => t },
   };
@@ -104,7 +105,7 @@
   function input(target, field, kind, { key, label, placeholder = '', fallback = null, title = '' } = {}) {
     const k = KINDS[kind];
     const el = h('input', { type: 'text', title, autocomplete: 'off', 'aria-label': label, data: { key } });
-    if (!['text', 'limit', 'cutoff', 'clock'].includes(kind)) el.inputMode = 'decimal';
+    if (!['text', 'limit', 'cutoff', 'clock', 'advance'].includes(kind)) el.inputMode = 'decimal';
     const show = () => { el.value = target[field] === null ? '' : k.show(target[field]); };
     show();
     if (kind === 'text') el.maxLength = 200;
@@ -216,8 +217,10 @@
     ['Time limit', '230 or 2:30 for 2 min 30 s, 1500 for 15 min. Later rounds reuse the limit of the round before.'],
     ['Cumulative', 'Cumulative time limit over all attempts, 6000 or 60:00 for 60 min. For blindfolded events the duration is calculated from it, so it is always needed there.'],
     ['Cutoff', '130 or 1:30 for 1 min 30 s. Later rounds reuse the cutoff of the round before; enter 0 for a round without one.'],
-    ['Competitors', 'Expected number. Later rounds suggest 75% of the round before.'],
+    ['Competitors', 'Expected number. Later rounds take it from the advancement of the round before.'],
+    ['Advance', 'Who goes on to the next round: 75% or 16 (the top 16). Empty: the share under “Calculation settings”. At most 75% may advance.'],
     ['Minutes', 'Calculated duration. For activities you can enter it yourself.'], ['Groups', ''], ['', '']];
+  const NUMBER_COLUMNS = [9, 10];
 
   function itemOptions(sel) {
     const group = (label, names) => h('optgroup', { label }, ...names.map((n) => h('option', { value: n }, n)));
@@ -264,7 +267,7 @@
     const el = h('div', { class: 'plan' },
       several() ? h('div', { class: 'day-head room-head' }, output(() => E.roomName(comp, pi), 'room-name'), startField(plan, di, pi),
         output(() => (plan.rows.length ? `Ends at ${clock(result.days[di].rooms[pi].end)}` : ''), 'muted')) : null,
-      plan.rows.length ? h('div', { class: 'cols table-head' }, ...HEADINGS.map(([t, title], i) => h('span', { title, class: i === 8 || i === 9 ? 'num' : '' }, t)))
+      plan.rows.length ? h('div', { class: 'cols table-head' }, ...HEADINGS.map(([t, title], i) => h('span', { title, class: NUMBER_COLUMNS.includes(i) ? 'num' : '' }, t)))
         : h('div', { class: 'empty' }, several() ? 'Nothing planned in this room on this day.' : 'Nothing planned yet. Add the first event or activity below; every further round of an event is added the same way.'),
       ...plan.rows.map((row, ri) => renderRow(row, di, pi, ri)),
       h('div', { class: 'add' }, add));
@@ -324,13 +327,14 @@
     } else {
       cells.push(output(() => out().round));
       if (event.kind === 'attempt') {
-        cells.push(h('span', { class: 'muted', style: 'grid-column: span 4' }, `${event.limitText} – each row is one attempt`));
+        cells.push(h('span', { class: 'muted', style: 'grid-column: span 5' }, `${event.limitText} – each row is one attempt`));
       } else {
         const blind = event.kind === 'blind';
         cells.push(blind ? na() : input(row, 'timeLimit', 'limit', { key: key('timeLimit'), label: 'Time limit', placeholder: def('timeLimit', E.formatLimit) }));
         cells.push(input(row, 'cumulative', 'limit', { key: key('cumulative'), label: 'Cumulative time limit', placeholder: def('cumulative', E.formatLimit) }));
         cells.push(blind ? na() : input(row, 'cutoff', 'cutoff', { key: key('cutoff'), label: 'Cutoff', placeholder: () => def('cutoff', E.formatLimit)() || 'none' }));
         cells.push(input(row, 'competitors', 'count', { key: key('competitors'), label: 'Competitors', placeholder: def('competitors') }));
+        cells.push(out().last ? na() : input(row, 'advance', 'advance', { key: key('advance'), label: 'Advance to the next round', placeholder: def('advance', String) }));
       }
       cells.push(output(() => (out().duration === null ? '?' : trim(out().duration, 1)), 'out num'));
       cells.push(output(() => trim(out().groups), 'out num'));
@@ -410,7 +414,7 @@
     ['longBlind', 'percent', '4x4 / 5x5 BLD: time needed (% of cumulative limit)'],
     ['makesCutoff', 'percent', 'Competitors who make a cutoff (%)'],
     ['makesCumulative', 'percent', 'Competitors who finish within a cumulative limit (%)'],
-    ['advance', 'percent', 'Competitors who advance to the next round (%)'],
+    ['advance', 'percent', 'Competitors who advance to the next round (%), unless a round says otherwise'],
     ['standardTimers', 'count', 'Timers the attempt times are meant for (each timer more / less changes the time by 1%)'],
     ['groupChange', 'factor', 'Minutes to change between groups'],
     ['extraStageChange', 'factor', 'Extra minutes per group change for each further stage'],

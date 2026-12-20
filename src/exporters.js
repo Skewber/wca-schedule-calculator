@@ -19,6 +19,7 @@
     { key: 'cumulative', label: 'Cumulative limit', type: 'text', get: (r) => E.formatLimit(r.cumulative) },
     { key: 'cutoff', label: 'Cutoff', type: 'text', get: (r) => E.formatLimit(r.cutoff) },
     { key: 'competitors', label: 'Competitors', type: 'num' },
+    { key: 'advanceText', label: 'Advance', type: 'text' },
   ];
   const ROOM_COLUMN = { key: 'room', label: 'Room', type: 'text' }; // only with more than one room
   const DETAIL_COLUMNS = [

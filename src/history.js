@@ -40,7 +40,7 @@
   const FIELDS = {
     title: ['name', text], timeLimit: ['time limit', limit], cumulative: ['cumulative limit', limit],
     cutoff: ['cutoff', (v) => (v === 0 ? 'none' : limit(v))], competitors: ['competitors', plain], duration: ['duration', minutes],
-    earliest: ['not before', plain], format: ['format', plain], fixed: ['fixed seating', plain], extra: ['extra minutes', plain],
+    advance: ['advance', empty(E.formatAdvance)], earliest: ['not before', plain], format: ['format', plain], fixed: ['fixed seating', plain], extra: ['extra minutes', plain],
     makesCutoff: ['make cutoff / cumulative', plain], groups: ['groups', plain], stages: ['stages', plain], timers: ['timers', plain],
     actual: ['actual duration', minutes],
   };

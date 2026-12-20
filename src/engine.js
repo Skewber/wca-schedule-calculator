@@ -64,7 +64,7 @@
   }
 
   function newRow(item) {
-    const row = { item, title: '', format: '', fixed: '', earliest: null };
+    const row = { item, title: '', format: '', fixed: '', advance: '', earliest: null };
     for (const f of ROW_NUMBERS) row[f] = null;
     return row;
   }
@@ -163,6 +163,7 @@
         row.title = str(r.title);
         row.format = FORMATS.includes(r.format) ? r.format : '';
         row.fixed = r.fixed === 'yes' || r.fixed === 'no' ? r.fixed : '';
+        row.advance = typeof r.advance === 'string' && typeof parseAdvance(r.advance) === 'string' ? parseAdvance(r.advance) : '';
         row.earliest = parseClock(r.earliest) === null ? null : r.earliest;
         for (const f of ROW_NUMBERS) row[f] = num(r[f], f === 'extra' ? -Infinity : 0);
         for (const f of ['groups', 'stages', 'timers', 'competitors']) row[f] = count(row[f]);
@@ -202,6 +203,19 @@
     else if ((m = /^(?:(\d+)\s*h)?\s*(?:(\d+)\s*m(?:in)?)?\s*(?:(\d+)\s*s(?:ec)?)?$/.exec(t))) v = +(m[1] || 0) * 60 + +(m[2] || 0) + +(m[3] || 0) / 60;
     return v > 0 ? v : NaN;
   }
+
+  /**
+   * Who goes on to the next round: '75%' (a share) or '16' (the best 16), as typed with or without
+   * "top". Returns the short form, '' for empty, or NaN if unreadable.
+   */
+  function parseAdvance(text) {
+    if (!text.trim()) return '';
+    const t = text.trim().toLowerCase().replace(/^top\s*/, '');
+    let m;
+    if ((m = /^(\d+(?:[.,]\d+)?)\s*%$/.exec(t))) { const p = +m[1].replace(',', '.'); return p > 0 && p <= 100 ? `${+p.toFixed(2)}%` : NaN; }
+    return /^\d{1,5}$/.test(t) && +t >= 1 ? String(+t) : NaN;
+  }
+  const formatAdvance = (v) => (!v ? '' : v.endsWith('%') ? v : `Top ${v}`);
 
   function formatLimit(minutes) {
     if (minutes === null || minutes === undefined) return '';
@@ -388,7 +402,7 @@
     };
   }
 
-  function calcEvent({ comp, room, row, n, prev, need, warn }, event, info) {
+  function calcEvent({ comp, room, row, n, total, prev, need, warn }, event, info) {
     const s = comp.settings;
     const blind = event.kind === 'blind';
     const defaults = { format: event.format, extra: comp.extraTime, stages: room.stages, timers: room.timers, fixed: comp.fixedSeating };
@@ -408,13 +422,31 @@
     const ownCutoff = !blind && row.cutoff !== null;
     const cutoff = (ownCutoff ? row.cutoff : defaults.cutoff) || null;
 
-    // I: the unrounded number is passed on, so round 3 is based on 75% of 75% as in the sheet
-    if (prev && prev.competitorsExact) defaults.competitors = floor(prev.competitorsExact * s.advance);
+    // I: as many as advance from the previous round. Of a share, the unrounded number is passed on,
+    // so round 3 is based on 75% of 75% as in the sheet.
+    let fromPrev = null;
+    if (prev && prev.top) fromPrev = prev.top;
+    else if (prev && prev.competitorsExact) fromPrev = prev.competitorsExact * prev.share;
+    if (fromPrev !== null) defaults.competitors = floor(fromPrev);
     const competitors = row.competitors ?? defaults.competitors ?? null;
-    const competitorsExact = row.competitors ?? (prev && prev.competitorsExact ? prev.competitorsExact * s.advance : null);
+    const competitorsExact = row.competitors ?? fromPrev;
     if (n === 1 && competitors === null) need('competitors', 'number of competitors is missing');
     if (n > 1 && competitors === 0) need('competitors', 'nobody is left for this round');
     if (prev && prev.competitors && competitors > prev.competitors) warn('competitors', 'more competitors than in the previous round');
+    else if (prev && prev.top && row.competitors !== null && row.competitors !== prev.top) warn('competitors', `${prev.round} sends the top ${prev.top} to this round`);
+    else if (prev && prev.competitors && row.competitors !== null && row.competitors > floor(prev.competitors * 0.75)) {
+      warn('competitors', `more than 75% of ${prev.round} (at most ${floor(prev.competitors * 0.75)}), which the WCA Regulations do not allow (9p1)`);
+    }
+
+    // Who goes on from here. Nobody does after the last round.
+    const last = info.final || n >= total, own = typeof row.advance === 'string' ? parseAdvance(row.advance) || '' : '';
+    const advance = last ? '' : own || `${+(s.advance * 100).toFixed(2)}%`;
+    const top = advance && !advance.endsWith('%') ? +advance : null, share = advance.endsWith('%') ? parseFloat(advance) / 100 : null;
+    if (!last) defaults.advance = `${+(s.advance * 100).toFixed(2)}%`;
+    // Regulation 9p1: at least 25% of the competitors of a round are eliminated.
+    if (!last && own && (share > 0.75 || top && competitors !== null && top > floor(competitors * 0.75))) {
+      warn('advance', `more than 75% advance, which the WCA Regulations do not allow (9p1)`);
+    }
 
     const stages = row.stages ?? room.stages;                                        // N
     const timers = row.timers ?? room.timers;                                        // O
@@ -458,7 +490,8 @@
     }
 
     const out = {
-      format, timeLimit, cumulative, cutoff, competitors, competitorsExact, limited, makesCutoff,
+      format, timeLimit, cumulative, cutoff, competitors, competitorsExact, limited, makesCutoff, last, top, share,
+      advanceText: formatAdvance(advance),
       stages, timers, fixed, extra, attemptTime, minAttempts, maxAttempts, defaults, duration: null,
     };
     if (competitors === null || !timers || !stages || attemptTime === null) {
@@ -516,6 +549,6 @@
 
   root.Engine = {
     EVENTS, ACTIVITIES, CUSTOM, FORMATS, FACTORS, defaultSettings, newRow, newCompetition, roomName,
-    serialize, compact, deserialize, sanitize, isItem, changedSettings, compute, removeRow, parseClock, formatClock, parseLimit, formatLimit,
+    serialize, compact, deserialize, parseAdvance, formatAdvance, sanitize, isItem, changedSettings, compute, removeRow, parseClock, formatClock, parseLimit, formatLimit,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

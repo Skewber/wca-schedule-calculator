@@ -226,3 +226,36 @@ test('what the next round has of its own is kept', () => {
   const [row] = c.days[0].rooms[0].rows;
   assert.deepEqual([row.timeLimit, row.competitors, row.cutoff], [5, 20, 0]);
 });
+
+test('each round can say who advances: a share or the top n', () => {
+  const { rows, issues } = run([['3x3', { timeLimit: 10, competitors: 80, advance: '50%' }], ['3x3', { advance: 'top 16' }], ['3x3', {}], ['3x3', { advance: '5' }]]);
+  assert.deepEqual(rows.map((r) => r.competitors), [80, 40, 16, 12]); // 12: the standard 75% of 16
+  assert.deepEqual(rows.map((r) => r.advanceText), ['50%', 'Top 16', '75%', '']); // nobody advances from the final
+  assert.deepEqual(issues, []);
+  const one = run([['Skewb', { timeLimit: 1, competitors: 30, advance: '10' }]]).rows[0];
+  assert.equal(one.advanceText, ''); // the only round
+});
+
+test('more than 75% advancing is pointed out, and so is a number that does not fit', () => {
+  for (const advance of ['80%', '61']) {
+    const { issues } = run([['3x3', { timeLimit: 10, competitors: 80, advance }], ['3x3', {}]]);
+    assert.deepEqual(issues.map((i) => [i.field, i.level]), [['advance', 'warn']], advance);
+  }
+  assert.deepEqual(run([['3x3', { timeLimit: 10, competitors: 80, advance: '60' }], ['3x3', {}]]).issues, []);
+  const { issues } = run([['3x3', { timeLimit: 10, competitors: 80, advance: '16' }], ['3x3', { competitors: 20 }]]);
+  assert.deepEqual(issues.map((i) => [i.field, i.message]), [['competitors', 'Day 1, 3x3 Final: Round 1 sends the top 16 to this round']]);
+});
+
+test('what can be typed as advancement', () => {
+  const ok = { '75%': '75%', ' 75 % ': '75%', '12,5%': '12.5%', 'Top 16': '16', '016': '16', '': '' };
+  for (const [t, v] of Object.entries(ok)) assert.equal(E.parseAdvance(t), v, t);
+  for (const t of ['0', '0%', '101%', 'top', '-5', '1.5', 'x']) assert.ok(Number.isNaN(E.parseAdvance(t)), t);
+  const c = comp([['3x3', { advance: 'top 8' }], ['3x3', { advance: 'nonsense' }]]);
+  assert.deepEqual(E.deserialize(E.serialize(c)).days[0].rooms[0].rows.map((r) => r.advance), ['8', '']);
+});
+
+test('more than 75% is also pointed out when the number of competitors is typed in', () => {
+  const issues = (n) => run([['3x3 BLD', { cumulative: 15, competitors: 20 }], ['3x3 BLD', { competitors: n }]]).issues.map((i) => i.message);
+  assert.deepEqual(issues(16), ['Day 1, 3x3 BLD Final: more than 75% of Round 1 (at most 15), which the WCA Regulations do not allow (9p1)']);
+  assert.deepEqual(issues(15), []);
+});

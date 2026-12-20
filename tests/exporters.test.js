@@ -17,8 +17,8 @@ test('csv has one line per entry and quotes special characters', () => {
   const lines = X.FORMATS.csv.write(table(comp)).trim().split('\r\n');
   assert.equal(lines.length, 1 + 13 + 17);
   // trim() also removes the byte order mark
-  assert.equal(lines[0], 'Day,Date,Start,End,Event / activity,Round,Format,Time limit,Cumulative limit,Cutoff,Competitors');
-  assert.equal(lines[3], '1,2022-02-26,11:20,12:10,Square-1,Round 1,Avg of 5,3:00,,1:00,42');
+  assert.equal(lines[0], 'Day,Date,Start,End,Event / activity,Round,Format,Time limit,Cumulative limit,Cutoff,Competitors,Advance');
+  assert.equal(lines[3], '1,2022-02-26,11:20,12:10,Square-1,Round 1,Avg of 5,3:00,,1:00,42,');
   assert.ok(lines.some((l) => l.includes('"Photo, ""all"" cubers"')));
   assert.ok(lines.at(-1).startsWith('2,2022-02-27,17:00,17:15,Awards'));
 });

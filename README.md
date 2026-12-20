@@ -101,6 +101,9 @@ The calculation gives the same results as the original, except:
 
 - Activities such as lunch have an editable duration. In the spreadsheet "manual extra time" has no
   effect on them, although its help text says so.
+- Each round can say who advances, as a share (`75%`) or as a number (`16` for the top 16). The next round
+  takes its number of competitors from it. Empty fields use the share under "Calculation settings" (75%),
+  as the spreadsheet does for all rounds. More than 75% gets a warning, as the WCA Regulations forbid it.
 - Later rounds reuse the time limit and the cutoff of the previous round unless you enter others
   (`0` for no cutoff). Everybody is expected to make a cutoff that is only carried over, so this does
   not change the duration.
@@ -115,4 +118,4 @@ The calculation gives the same results as the original, except:
 New here are several rooms, "not before" and FTO (official from 2 January 2027). The 4 minutes per
 FTO attempt are an estimate; adjust them under "Calculation settings" when you have experience.
 
-The tool does not check the WCA Regulations, apart from the limit of 4 rounds per event.
+The tool does not check the WCA Regulations, apart from the limit of 4 rounds per event and of 75% advancing.

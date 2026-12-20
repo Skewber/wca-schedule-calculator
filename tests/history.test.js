@@ -103,5 +103,6 @@ test('a schedule can only contain what the planner writes', () => {
   const comp = E.deserialize(require('node:fs').readFileSync(require('node:path').join(__dirname, '../examples/Kubkvarna 2022.schedule.json'), 'utf8'));
   const all = Object.fromEntries(Object.entries(F.flatten(comp)).map(([p, v]) => [`live/x/${p}`, v]));
   assert.ok(patched(rules, started, { ...all, 'live/x/seen/abc': 5 }, now));
+  assert.ok(patched(rules, started, { 'live/x/rows/abc/advance': '16' }, now)); // the advancement of a round
   for (const bad of [{ 'live/x/junk': 1 }, { 'live/x/rows/abcd/pos': 1 }, { 'live/x/name': 'x'.repeat(201) }, { 'live/x/rows/abc/junk': 1 }]) assert.equal(patched(rules, started, bad, now), null, JSON.stringify(bad).slice(0, 50));
 });

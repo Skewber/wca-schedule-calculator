@@ -93,7 +93,7 @@ main .grip[draggable=false] { visibility: hidden; }
 .hours { position: relative; height: 17px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .hours span { position: absolute; }
 .cols { display: grid; gap: 8px; align-items: center; padding: 0 10px;
-  grid-template-columns: 22px 92px minmax(130px, 1.3fr) minmax(88px, .8fr) minmax(76px, .7fr) minmax(76px, .7fr) minmax(130px, 1fr) minmax(82px, .7fr) 76px 54px 118px; }
+  grid-template-columns: 22px 92px minmax(130px, 1.3fr) minmax(88px, .8fr) minmax(76px, .7fr) minmax(76px, .7fr) minmax(130px, 1fr) minmax(82px, .7fr) minmax(76px, .6fr) 62px 50px 118px; }
 .table-head { padding-top: 8px; padding-bottom: 6px; font-size: 12px; color: var(--muted); align-items: end; }
 .table-head .num, .out.num { text-align: right; }
 .row { border-top: 1px solid var(--line); }
@@ -105,7 +105,7 @@ main .grip[draggable=false] { visibility: hidden; }
 .time { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .out { font-variant-numeric: tabular-nums; }
 .na { color: var(--muted); text-align: center; }
-.wide-cell { grid-column: span 5; }
+.wide-cell { grid-column: span 6; }
 .row-buttons { display: flex; justify-content: flex-end; }
 .details { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 14px; padding: 6px 14px 14px 42px; }
 .details .calc { display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; }
@@ -154,7 +154,7 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
 @media (max-width: 1040px) {
   .panel { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
   .day { overflow-x: auto; }
-  .table-head, .row, .day-head, .overview, .add { min-width: 1010px; }
+  .table-head, .row, .day-head, .overview, .add { min-width: 1090px; }
 }
 @media print {
   @page { size: A4 landscape; margin: 12mm; }
@@ -336,7 +336,7 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
   }
 
   function newRow(item) {
-    const row = { item, title: '', format: '', fixed: '', earliest: null };
+    const row = { item, title: '', format: '', fixed: '', advance: '', earliest: null };
     for (const f of ROW_NUMBERS) row[f] = null;
     return row;
   }
@@ -435,6 +435,7 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
         row.title = str(r.title);
         row.format = FORMATS.includes(r.format) ? r.format : '';
         row.fixed = r.fixed === 'yes' || r.fixed === 'no' ? r.fixed : '';
+        row.advance = typeof r.advance === 'string' && typeof parseAdvance(r.advance) === 'string' ? parseAdvance(r.advance) : '';
         row.earliest = parseClock(r.earliest) === null ? null : r.earliest;
         for (const f of ROW_NUMBERS) row[f] = num(r[f], f === 'extra' ? -Infinity : 0);
         for (const f of ['groups', 'stages', 'timers', 'competitors']) row[f] = count(row[f]);
@@ -474,6 +475,19 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
     else if ((m = /^(?:(\d+)\s*h)?\s*(?:(\d+)\s*m(?:in)?)?\s*(?:(\d+)\s*s(?:ec)?)?$/.exec(t))) v = +(m[1] || 0) * 60 + +(m[2] || 0) + +(m[3] || 0) / 60;
     return v > 0 ? v : NaN;
   }
+
+  /**
+   * Who goes on to the next round: '75%' (a share) or '16' (the best 16), as typed with or without
+   * "top". Returns the short form, '' for empty, or NaN if unreadable.
+   */
+  function parseAdvance(text) {
+    if (!text.trim()) return '';
+    const t = text.trim().toLowerCase().replace(/^top\s*/, '');
+    let m;
+    if ((m = /^(\d+(?:[.,]\d+)?)\s*%$/.exec(t))) { const p = +m[1].replace(',', '.'); return p > 0 && p <= 100 ? `${+p.toFixed(2)}%` : NaN; }
+    return /^\d{1,5}$/.test(t) && +t >= 1 ? String(+t) : NaN;
+  }
+  const formatAdvance = (v) => (!v ? '' : v.endsWith('%') ? v : `Top ${v}`);
 
   function formatLimit(minutes) {
     if (minutes === null || minutes === undefined) return '';
@@ -660,7 +674,7 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
     };
   }
 
-  function calcEvent({ comp, room, row, n, prev, need, warn }, event, info) {
+  function calcEvent({ comp, room, row, n, total, prev, need, warn }, event, info) {
     const s = comp.settings;
     const blind = event.kind === 'blind';
     const defaults = { format: event.format, extra: comp.extraTime, stages: room.stages, timers: room.timers, fixed: comp.fixedSeating };
@@ -680,13 +694,31 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
     const ownCutoff = !blind && row.cutoff !== null;
     const cutoff = (ownCutoff ? row.cutoff : defaults.cutoff) || null;
 
-    // I: the unrounded number is passed on, so round 3 is based on 75% of 75% as in the sheet
-    if (prev && prev.competitorsExact) defaults.competitors = floor(prev.competitorsExact * s.advance);
+    // I: as many as advance from the previous round. Of a share, the unrounded number is passed on,
+    // so round 3 is based on 75% of 75% as in the sheet.
+    let fromPrev = null;
+    if (prev && prev.top) fromPrev = prev.top;
+    else if (prev && prev.competitorsExact) fromPrev = prev.competitorsExact * prev.share;
+    if (fromPrev !== null) defaults.competitors = floor(fromPrev);
     const competitors = row.competitors ?? defaults.competitors ?? null;
-    const competitorsExact = row.competitors ?? (prev && prev.competitorsExact ? prev.competitorsExact * s.advance : null);
+    const competitorsExact = row.competitors ?? fromPrev;
     if (n === 1 && competitors === null) need('competitors', 'number of competitors is missing');
     if (n > 1 && competitors === 0) need('competitors', 'nobody is left for this round');
     if (prev && prev.competitors && competitors > prev.competitors) warn('competitors', 'more competitors than in the previous round');
+    else if (prev && prev.top && row.competitors !== null && row.competitors !== prev.top) warn('competitors', `${prev.round} sends the top ${prev.top} to this round`);
+    else if (prev && prev.competitors && row.competitors !== null && row.competitors > floor(prev.competitors * 0.75)) {
+      warn('competitors', `more than 75% of ${prev.round} (at most ${floor(prev.competitors * 0.75)}), which the WCA Regulations do not allow (9p1)`);
+    }
+
+    // Who goes on from here. Nobody does after the last round.
+    const last = info.final || n >= total, own = typeof row.advance === 'string' ? parseAdvance(row.advance) || '' : '';
+    const advance = last ? '' : own || `${+(s.advance * 100).toFixed(2)}%`;
+    const top = advance && !advance.endsWith('%') ? +advance : null, share = advance.endsWith('%') ? parseFloat(advance) / 100 : null;
+    if (!last) defaults.advance = `${+(s.advance * 100).toFixed(2)}%`;
+    // Regulation 9p1: at least 25% of the competitors of a round are eliminated.
+    if (!last && own && (share > 0.75 || top && competitors !== null && top > floor(competitors * 0.75))) {
+      warn('advance', `more than 75% advance, which the WCA Regulations do not allow (9p1)`);
+    }
 
     const stages = row.stages ?? room.stages;                                        // N
     const timers = row.timers ?? room.timers;                                        // O
@@ -730,7 +762,8 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
     }
 
     const out = {
-      format, timeLimit, cumulative, cutoff, competitors, competitorsExact, limited, makesCutoff,
+      format, timeLimit, cumulative, cutoff, competitors, competitorsExact, limited, makesCutoff, last, top, share,
+      advanceText: formatAdvance(advance),
       stages, timers, fixed, extra, attemptTime, minAttempts, maxAttempts, defaults, duration: null,
     };
     if (competitors === null || !timers || !stages || attemptTime === null) {
@@ -788,7 +821,7 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
 
   root.Engine = {
     EVENTS, ACTIVITIES, CUSTOM, FORMATS, FACTORS, defaultSettings, newRow, newCompetition, roomName,
-    serialize, compact, deserialize, sanitize, isItem, changedSettings, compute, removeRow, parseClock, formatClock, parseLimit, formatLimit,
+    serialize, compact, deserialize, parseAdvance, formatAdvance, sanitize, isItem, changedSettings, compute, removeRow, parseClock, formatClock, parseLimit, formatLimit,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 </script>
@@ -814,6 +847,7 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
     { key: 'cumulative', label: 'Cumulative limit', type: 'text', get: (r) => E.formatLimit(r.cumulative) },
     { key: 'cutoff', label: 'Cutoff', type: 'text', get: (r) => E.formatLimit(r.cutoff) },
     { key: 'competitors', label: 'Competitors', type: 'num' },
+    { key: 'advanceText', label: 'Advance', type: 'text' },
   ];
   const ROOM_COLUMN = { key: 'room', label: 'Room', type: 'text' }; // only with more than one room
   const DETAIL_COLUMNS = [
@@ -1467,7 +1501,7 @@ globalThis.EventIcons = [
   const FIELDS = {
     title: ['name', text], timeLimit: ['time limit', limit], cumulative: ['cumulative limit', limit],
     cutoff: ['cutoff', (v) => (v === 0 ? 'none' : limit(v))], competitors: ['competitors', plain], duration: ['duration', minutes],
-    earliest: ['not before', plain], format: ['format', plain], fixed: ['fixed seating', plain], extra: ['extra minutes', plain],
+    advance: ['advance', empty(E.formatAdvance)], earliest: ['not before', plain], format: ['format', plain], fixed: ['fixed seating', plain], extra: ['extra minutes', plain],
     makesCutoff: ['make cutoff / cumulative', plain], groups: ['groups', plain], stages: ['stages', plain], timers: ['timers', plain],
     actual: ['actual duration', minutes],
   };
@@ -1962,6 +1996,7 @@ globalThis.EventIcons = [
     cutoff: { parse: (t) => (/^(0+|none|no|-)$/i.test(t) ? 0 : E.parseLimit(t)), show: (v) => (v === 0 ? 'none' : E.formatLimit(v)), error: 'must be a time such as 1:30 or 130 (1 min 30 s), or 0 for none' },
     factor: { parse: (t) => { const n = number(t); return n >= 0 && n < 1e4 ? n : NaN; }, show: (n) => trim(n, 4), error: 'must be a number' },
     percent: { parse: (t) => { const n = number(t.replace(/\s*%$/, '')); return n >= 0 && n <= 1000 ? n / 100 : NaN; }, show: (n) => trim(n * 100), error: 'must be a percentage' },
+    advance: { parse: E.parseAdvance, show: E.formatAdvance, error: 'must be a share such as 75% or a number such as 16 (top 16)' },
     clock: { parse: (t) => { const c = t.replace(/^(\d{1,2})(\d\d)$/, '$1:$2'); return E.parseClock(c) === null ? NaN : c.padStart(5, '0'); }, show: (t) => t, error: 'must be a time of day such as 13:30' },
     text: { parse: (t) => t, show: (t) => t },
   };
@@ -1973,7 +2008,7 @@ globalThis.EventIcons = [
   function input(target, field, kind, { key, label, placeholder = '', fallback = null, title = '' } = {}) {
     const k = KINDS[kind];
     const el = h('input', { type: 'text', title, autocomplete: 'off', 'aria-label': label, data: { key } });
-    if (!['text', 'limit', 'cutoff', 'clock'].includes(kind)) el.inputMode = 'decimal';
+    if (!['text', 'limit', 'cutoff', 'clock', 'advance'].includes(kind)) el.inputMode = 'decimal';
     const show = () => { el.value = target[field] === null ? '' : k.show(target[field]); };
     show();
     if (kind === 'text') el.maxLength = 200;
@@ -2085,8 +2120,10 @@ globalThis.EventIcons = [
     ['Time limit', '230 or 2:30 for 2 min 30 s, 1500 for 15 min. Later rounds reuse the limit of the round before.'],
     ['Cumulative', 'Cumulative time limit over all attempts, 6000 or 60:00 for 60 min. For blindfolded events the duration is calculated from it, so it is always needed there.'],
     ['Cutoff', '130 or 1:30 for 1 min 30 s. Later rounds reuse the cutoff of the round before; enter 0 for a round without one.'],
-    ['Competitors', 'Expected number. Later rounds suggest 75% of the round before.'],
+    ['Competitors', 'Expected number. Later rounds take it from the advancement of the round before.'],
+    ['Advance', 'Who goes on to the next round: 75% or 16 (the top 16). Empty: the share under “Calculation settings”. At most 75% may advance.'],
     ['Minutes', 'Calculated duration. For activities you can enter it yourself.'], ['Groups', ''], ['', '']];
+  const NUMBER_COLUMNS = [9, 10];
 
   function itemOptions(sel) {
     const group = (label, names) => h('optgroup', { label }, ...names.map((n) => h('option', { value: n }, n)));
@@ -2133,7 +2170,7 @@ globalThis.EventIcons = [
     const el = h('div', { class: 'plan' },
       several() ? h('div', { class: 'day-head room-head' }, output(() => E.roomName(comp, pi), 'room-name'), startField(plan, di, pi),
         output(() => (plan.rows.length ? `Ends at ${clock(result.days[di].rooms[pi].end)}` : ''), 'muted')) : null,
-      plan.rows.length ? h('div', { class: 'cols table-head' }, ...HEADINGS.map(([t, title], i) => h('span', { title, class: i === 8 || i === 9 ? 'num' : '' }, t)))
+      plan.rows.length ? h('div', { class: 'cols table-head' }, ...HEADINGS.map(([t, title], i) => h('span', { title, class: NUMBER_COLUMNS.includes(i) ? 'num' : '' }, t)))
         : h('div', { class: 'empty' }, several() ? 'Nothing planned in this room on this day.' : 'Nothing planned yet. Add the first event or activity below; every further round of an event is added the same way.'),
       ...plan.rows.map((row, ri) => renderRow(row, di, pi, ri)),
       h('div', { class: 'add' }, add));
@@ -2193,13 +2230,14 @@ globalThis.EventIcons = [
     } else {
       cells.push(output(() => out().round));
       if (event.kind === 'attempt') {
-        cells.push(h('span', { class: 'muted', style: 'grid-column: span 4' }, `${event.limitText} – each row is one attempt`));
+        cells.push(h('span', { class: 'muted', style: 'grid-column: span 5' }, `${event.limitText} – each row is one attempt`));
       } else {
         const blind = event.kind === 'blind';
         cells.push(blind ? na() : input(row, 'timeLimit', 'limit', { key: key('timeLimit'), label: 'Time limit', placeholder: def('timeLimit', E.formatLimit) }));
         cells.push(input(row, 'cumulative', 'limit', { key: key('cumulative'), label: 'Cumulative time limit', placeholder: def('cumulative', E.formatLimit) }));
         cells.push(blind ? na() : input(row, 'cutoff', 'cutoff', { key: key('cutoff'), label: 'Cutoff', placeholder: () => def('cutoff', E.formatLimit)() || 'none' }));
         cells.push(input(row, 'competitors', 'count', { key: key('competitors'), label: 'Competitors', placeholder: def('competitors') }));
+        cells.push(out().last ? na() : input(row, 'advance', 'advance', { key: key('advance'), label: 'Advance to the next round', placeholder: def('advance', String) }));
       }
       cells.push(output(() => (out().duration === null ? '?' : trim(out().duration, 1)), 'out num'));
       cells.push(output(() => trim(out().groups), 'out num'));
@@ -2279,7 +2317,7 @@ globalThis.EventIcons = [
     ['longBlind', 'percent', '4x4 / 5x5 BLD: time needed (% of cumulative limit)'],
     ['makesCutoff', 'percent', 'Competitors who make a cutoff (%)'],
     ['makesCumulative', 'percent', 'Competitors who finish within a cumulative limit (%)'],
-    ['advance', 'percent', 'Competitors who advance to the next round (%)'],
+    ['advance', 'percent', 'Competitors who advance to the next round (%), unless a round says otherwise'],
     ['standardTimers', 'count', 'Timers the attempt times are meant for (each timer more / less changes the time by 1%)'],
     ['groupChange', 'factor', 'Minutes to change between groups'],
     ['extraStageChange', 'factor', 'Extra minutes per group change for each further stage'],

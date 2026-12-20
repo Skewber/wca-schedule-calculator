@@ -85,7 +85,7 @@ main .grip[draggable=false] { visibility: hidden; }
 .hours { position: relative; height: 17px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .hours span { position: absolute; }
 .cols { display: grid; gap: 8px; align-items: center; padding: 0 10px;
-  grid-template-columns: 22px 92px minmax(130px, 1.3fr) minmax(88px, .8fr) minmax(76px, .7fr) minmax(76px, .7fr) minmax(130px, 1fr) minmax(82px, .7fr) 76px 54px 118px; }
+  grid-template-columns: 22px 92px minmax(130px, 1.3fr) minmax(88px, .8fr) minmax(76px, .7fr) minmax(76px, .7fr) minmax(130px, 1fr) minmax(82px, .7fr) minmax(76px, .6fr) 62px 50px 118px; }
 .table-head { padding-top: 8px; padding-bottom: 6px; font-size: 12px; color: var(--muted); align-items: end; }
 .table-head .num, .out.num { text-align: right; }
 .row { border-top: 1px solid var(--line); }
@@ -97,7 +97,7 @@ main .grip[draggable=false] { visibility: hidden; }
 .time { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .out { font-variant-numeric: tabular-nums; }
 .na { color: var(--muted); text-align: center; }
-.wide-cell { grid-column: span 5; }
+.wide-cell { grid-column: span 6; }
 .row-buttons { display: flex; justify-content: flex-end; }
 .details { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 14px; padding: 6px 14px 14px 42px; }
 .details .calc { display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; }
@@ -146,7 +146,7 @@ dialog legend { padding: 0; margin-bottom: 7px; font-weight: 600; }
 @media (max-width: 1040px) {
   .panel { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
   .day { overflow-x: auto; }
-  .table-head, .row, .day-head, .overview, .add { min-width: 1010px; }
+  .table-head, .row, .day-head, .overview, .add { min-width: 1090px; }
 }
 @media print {
   @page { size: A4 landscape; margin: 12mm; }
